@@ -21,7 +21,7 @@ import {radiusFromPixels, radiusStyle, plausibleWindowRadius, visualFrameRect} f
 import {actionStyle, actionHandleSize, actionPaletteSize, actionHandleIcon, actionSlide, actionPlacement,
     actionTooltipPlacement, actionHandleStyle, actionPaletteStyle, horizontalActions} from './lib/window-actions.js';
 
-const RUNTIME_REVISION = 101;
+const RUNTIME_REVISION = 102;
 const RESTORE_STABILIZE_MS = 1400;
 const RESTORE_QUIET_MS = 120;
 const MAX_RESTORE_MOVES = 8;
@@ -3504,7 +3504,11 @@ export default class SnapTess extends Extension {
             }
             this.border.hide(); this.hideWindowActions();
             const monitor = Main.layoutManager.monitors.findIndex(m => x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height);
-            if (monitor >= 0) {
+            // A maximized or fullscreen window hides the layout and holds its
+            // tiling, so a drag over it offers no tile and changes no order.
+            const covered = monitor >= 0 &&
+                this.windows(monitor).some(candidate => candidate !== w && this.isSpecialWindow(candidate));
+            if (monitor >= 0 && !covered) {
                 let slots = [...(this.groups.get(this.key(monitor)) ?? this.windows(monitor))];
                 if (!slots.includes(w)) slots.push(w);
                 const rects = this.slotRects(monitor, slots.length);

@@ -633,6 +633,37 @@ test('dragging over a vacant pinned tile keeps its card and rejects the drop', (
     assert.equal(app.groups.get('workspace')[1], null);
 });
 
+test('dragging over a maximized window shows no tile and keeps the hidden order', () => {
+    const h = harness(), app = h.app; h.settleInitial(); h.grab(true);
+    h.shellMain.layoutManager.monitors[0] = {x: 0, y: 0, width: 800, height: 600};
+    const maximized = {get_maximize_flags: () => 3, fullscreen: false};
+    const other = {get_maximize_flags: () => 0, fullscreen: false};
+    app.records.set(maximized, {floating: false}); app.records.set(other, {floating: false});
+    app.key = () => 'workspace'; app.profileKey = () => 'profile';
+    app.groups = new Map([['workspace', [maximized, other, h.w]]]);
+    app.profiles = {};
+    app.windows = () => [maximized, other, h.w];
+    app.area = () => ({x: 0, y: 0, width: 800, height: 600});
+    app.options = () => ({preset: 'split', gap: 0, padding: 0});
+    app.captureCheckpoint = () => ({});
+    let previews = 0, labels = 0;
+    app.border = {hide() {}}; app.hideWindowActions = () => {};
+    app.preview = {hide() {}, show() { previews++; }};
+    app.previewLabel = {hide() {}, show() { labels++; }, set_position() {}};
+    app.showRect = () => previews++;
+    app.queueWindowActions = () => {};
+    app.tile = () => {};
+    app.pushCheckpoint = () => assert.fail('a drop over a maximized window must not create undo history');
+    const target = geometry.layout(app.area(), 3, app.options())[1];
+    app.grabBegin(h.w, 1);
+    h.pointer(target.x + target.width / 2, target.y + target.height / 2); h.advance(32);
+    assert.equal(app.drag.target, null);
+    assert.equal(previews, 0);
+    assert.equal(labels, 0);
+    h.grab(false); app.grabEnd();
+    assert.deepEqual(app.groups.get('workspace'), [maximized, other, h.w]);
+});
+
 test('keyboard swap does not enter a vacant pinned tile', () => {
     const h = harness(), app = h.app;
     app.key = () => 'workspace'; app.profileKey = () => 'profile';
