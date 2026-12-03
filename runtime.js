@@ -2701,6 +2701,16 @@ export default class SnapTess extends Extension {
         this.motionGuides.clear();
         for (const record of this.records.values()) record.motionGuide = null;
     }
+    // A window waiting while a maximized or fullscreen window holds its
+    // display's tiling has no tile yet: swap and directional focus need one,
+    // so its border would promise nothing.
+    awaitingDeferredTile(w, record) {
+        const monitor = w.get_monitor(), key = this.key(monitor);
+        // Checked like tile() does: the first tile() after the launch may not have run yet.
+        const deferred = this.deferredRetile.has(key) ||
+            this.windows(monitor).some(other => other !== w && this.isSpecialWindow(other));
+        return deferred && (!record.tileRect || !this.groups.get(key)?.includes(w));
+    }
     updateBorder() {
         const w = this.swapMode ? this.swapWindow : global.display.focus_window;
         const record = this.records.get(w);
@@ -2708,7 +2718,7 @@ export default class SnapTess extends Extension {
         if (!this.running || this.locked || this.drag?.started || this.studio || this.layoutSwitcher || Main.overview.visible ||
             !record || record.floating ||
             w.minimized || w.fullscreen || w.get_maximize_flags() || (!this.swapMode && !this.settings.get_boolean('active-border')) ||
-            !this.windows(w.get_monitor()).includes(w)) {
+            !this.windows(w.get_monitor()).includes(w) || this.awaitingDeferredTile(w, record)) {
             this.border.hide(); this.borderFocusWindow = null; return;
         }
         // Keep the previous outline intact while the newly focused client's

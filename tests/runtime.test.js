@@ -2130,10 +2130,40 @@ function focusBorderHarness({visible = true, animations = true} = {}) {
     app.visualMode = () => 0;
     app.visualDuration = () => 140;
     app.windows = () => [w];
+    app.key = () => 'space-0';
+    app.groups = new Map([['space-0', [w]]]);
     app.updateBorder = Object.getPrototypeOf(app).updateBorder;
     shellDisplay.focus_window = w;
     return {...h, outlines, frames, fades, opacityWrites, previousWindow, hides: () => hides};
 }
+
+test('a window waiting for a deferred tiling gets no border until it is placed', async () => {
+    const h = focusBorderHarness({visible: false}), {app, w} = h;
+    app.measureWindowRadius = async () => ({top: 12, topRight: 12, bottom: 0, bottomRight: 0});
+    const maximized = {};
+    app.groups = new Map([['space-0', [maximized]]]);
+    app.deferredRetile = new Set(['space-0']);
+    app.updateBorder();
+    assert.equal(h.hides(), 1);
+    assert.equal(app.borderFocusWindow, null);
+    assert.equal(h.frames.length, 0);
+    app.groups = new Map([['space-0', [maximized, w]]]);
+    const tileRect = h.record.tileRect; h.record.tileRect = null;
+    app.updateBorder();
+    assert.equal(h.hides(), 2, 'a slot claimed for a launch is not a tile yet');
+    h.record.tileRect = tileRect;
+    app.deferredRetile.clear();
+    app.updateBorder();
+    assert.equal(h.hides(), 2, 'once placed, the window is outlined again');
+    assert.notEqual(app.borderFocusWindow, null);
+    app.groups = new Map();
+    app.updateBorder();
+    assert.equal(h.hides(), 2, 'a group being rebuilt without deferral keeps the border, no blink');
+    const covering = {fullscreen: false, get_maximize_flags: () => 3};
+    app.windows = () => [covering, w];
+    app.updateBorder();
+    assert.equal(h.hides(), 3, 'a maximized window defers the display before tile() has run');
+});
 
 test('focus transfers the border with final corners without hiding it or resetting its opacity', async () => {
     for (const animations of [true, false]) {
@@ -2224,6 +2254,7 @@ test('rapid navigation immediately outlines every window using its measured acti
     const radii = windows.map((_, i) => ({top: 10 + i, topRight: 10 + i, bottom: i, bottomRight: i}));
     for (const other of windows.slice(1)) app.records.set(other, {...record});
     app.windows = () => windows;
+    app.groups = new Map([['space-0', windows]]);
     app.visualWindowRect = target => ({...h.frame(), x: windows.indexOf(target) * 700});
     let captures = 0;
     app.measureWindowRadius = async target => { captures++; return radii[windows.indexOf(target)]; };
@@ -2255,6 +2286,7 @@ test('the first rapid pass measures each window on its next frame without waitin
     const radius = {top: 12, topRight: 12, bottom: 0, bottomRight: 0};
     for (const target of windows.slice(1)) app.records.set(target, {...record});
     app.windows = () => windows;
+    app.groups = new Map([['space-0', windows]]);
     let captures = 0;
     app.measureWindowRadius = async () => { captures++; return radius; };
     for (const target of windows) {
