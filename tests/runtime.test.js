@@ -1347,6 +1347,39 @@ test('closed pinned cards use the window grid despite trailing unpinned profile 
     }
 });
 
+test('reserved slot cards stay under a maximized window instead of popping in after it', () => {
+    const h = harness(), app = h.app;
+    h.shellMain.overview = {visible: false};
+    app.spaceTransitions = new Set();
+    app.key = () => 'workspace'; app.profileKey = () => 'profile'; app.activeSpace = () => 0;
+    const maximized = {get_maximize_flags: () => 3, fullscreen: false};
+    let covering = true;
+    app.windows = () => covering ? [h.w, maximized] : [h.w];
+    const pinned = [null, 'app-1.desktop', null];
+    app.profiles = {profile: {preset: 'auto', pinned}};
+    app.pinnedSlotState = () => ({window: null, state: 'CLOSED'});
+    const button = {
+        set_size(width, height) { this.width = width; this.height = height; },
+        set_position(x, y) { this.x = x; this.y = y; },
+        set_style() {}, add_style_class_name() {}, remove_style_class_name() {},
+        destroy() { assert.fail('the card must survive the maximized window'); },
+    };
+    app.pinnedPlaceholders = new Map([['0:1', {id: pinned[1], window: null, state: 'CLOSED',
+        button, title: {set_width() {}}}]]);
+    app.stackPinnedPlaceholders = () => {};
+    app.groups = new Map([['workspace', [h.w, null, maximized]]]);
+    app.updatePinnedPlaceholders();
+    assert.equal(app.pinnedPlaceholders.get('0:1')?.button, button);
+    const tile = app.slotRects(0, 3)[1];
+    assert.equal(button.x, tile.x + 7);
+    maximized.get_maximize_flags = () => 0; maximized.fullscreen = true;
+    app.updatePinnedPlaceholders();
+    assert.equal(app.pinnedPlaceholders.get('0:1')?.button, button, 'a fullscreen window keeps it too');
+    covering = false;
+    app.updatePinnedPlaceholders();
+    assert.equal(app.pinnedPlaceholders.get('0:1')?.button, button, 'the same card, not a new one');
+});
+
 test('reserved slot cards follow the grid when the work area changes', () => {
     const h = harness(), app = h.app;
     h.shellMain.overview = {visible: false};

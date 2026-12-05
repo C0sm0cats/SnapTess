@@ -1854,8 +1854,9 @@ export default class SnapTess extends Extension {
         const used = new Set();
         for (let monitor = 0; monitor < Main.layoutManager.monitors.length; monitor++) {
             const space = this.activeSpace(monitor), pins = this.profiles[this.profileKey(monitor, space)]?.pinned;
-            if (!Array.isArray(pins) || !pins.some(Boolean) ||
-                this.windows(monitor).some(w => this.isSpecialWindow(w))) continue;
+            // Cards stay below a maximized or fullscreen window instead of being
+            // removed, so they are already in place when it leaves, not popping in.
+            if (!Array.isArray(pins) || !pins.some(Boolean)) continue;
             const slots = this.groups.get(this.key(monitor, space)) ?? [];
             // Trailing unpinned entries must not select a larger grid than the windows use.
             const rects = this.slotRects(monitor, slots.length, space);
