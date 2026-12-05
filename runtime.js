@@ -1731,7 +1731,7 @@ export default class SnapTess extends Extension {
                     for (const index of launching) pinned[index] = LAUNCHING;
                 }
                 const slots = reserveAppSlots(reconcileSlots(previous, windows, compact && profile?.preset !== 'custom'), pinned,
-                    w => this.appId(w), compact && profile?.preset !== 'custom');
+                    w => this.appId(w), compact && profile?.preset !== 'custom', previous);
                 if (profile?.preset === 'custom' && profile.slotCount) {
                     while (slots.length < profile.slotCount) slots.push(null);
                 }

@@ -373,6 +373,31 @@ test('compaction retains order and non-compact mode retains holes', () => {
     assert.deepEqual(reconcileSlots([a,b,c],[a,c],true),[a,c]);
     assert.deepEqual(reconcileSlots([a,b],[a,b,d],true),[a,b,d]);
 });
+test('windows of one app keep their own pinned tiles when an empty tile before them is dropped', () => {
+    const app = w => w.app;
+    const x = {app: 'x'}, brave = {app: 'brave'}, a = {app: 'orca'}, b = {app: 'orca'}, y = {app: 'y'};
+    const pins = [null, 'brave', 'orca', 'orca', null];
+    // Brave minimized: its tile is empty, and compacting moves both Orca windows left.
+    let group = [x, brave, a, b, y];
+    const windows = [x, a, b, y];
+    for (let cycle = 0; cycle < 3; cycle++) {
+        group = reserveAppSlots(reconcileSlots(group, windows, true), pins, app, true, group);
+        assert.deepEqual(group, [x, null, a, b, y], `cycle ${cycle + 1}: no swap`);
+    }
+    // An Orca window coming back from minimized returns to its own tile, not before its sibling.
+    const minimized = [x, null, null, b, y];
+    assert.deepEqual(reserveAppSlots(reconcileSlots(minimized, [x, a, b, y], true), pins, app, true, minimized),
+        [x, null, a, b, y]);
+    // Closing one Orca window leaves the other in its own tile.
+    assert.deepEqual(reserveAppSlots(reconcileSlots(group, [x, b, y], true), pins, app, true, group),
+        [x, null, null, b, y]);
+    // An unpinned window of a pinned app never takes the pinned window's tile.
+    const extra = {app: 'orca'}, single = [null, 'brave', 'orca', null];
+    const before = [x, brave, a, extra];
+    assert.deepEqual(reserveAppSlots(reconcileSlots(before, [x, a, extra], true), single, app, true, before),
+        [x, null, a, extra]);
+});
+
 test('reserved application slots survive closing and reopening without moving other apps', () => {
     const editor = {app: 'editor.desktop'}, browser = {app: 'browser.desktop'}, replacement = {app: 'editor.desktop'};
     const identify = w => w.app;
