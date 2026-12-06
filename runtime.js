@@ -570,10 +570,13 @@ export default class SnapTess extends Extension {
             if (record.restoreParked && !w.minimized) record.restoreParked = false;
             if (w.minimized && !record.parked) record.minimizeSlots = [...(this.groups.get(this.key(w.get_monitor())) ?? [])];
             else if (!w.minimized && record.minimizeSlots) {
-                const before = record.minimizeSlots.filter(item => item && this.records.has(item));
+                // Empty slots stay in place: dropping them shrinks the grid while a
+                // maximized window defers the retile, and every pinned card is lost.
+                const restored = record.minimizeSlots.map(item => item && this.records.has(item) ? item : null);
+                const before = restored.filter(Boolean);
                 const current = this.windows(w.get_monitor());
                 if (before.length === current.length && before.every(item => current.includes(item)))
-                    this.groups.set(this.key(w.get_monitor()), before);
+                    this.groups.set(this.key(w.get_monitor()), restored);
                 record.minimizeSlots = null;
             }
             if (record.parked && !w.minimized) {

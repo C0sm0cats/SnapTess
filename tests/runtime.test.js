@@ -1347,6 +1347,35 @@ test('closed pinned cards use the window grid despite trailing unpinned profile 
     }
 });
 
+test('a window restored maximized keeps the empty slots and the cards under it', () => {
+    const h = harness(), app = h.app;
+    app.schedule = () => {};
+    app.spaceTransitions = new Set();
+    app.key = () => 'workspace'; app.profileKey = () => 'profile'; app.activeSpace = () => 0;
+    const other = {get_maximize_flags: () => 0, fullscreen: false};
+    app.records.set(other, {});
+    const pinned = [null, 'app-1.desktop', null];
+    app.profiles = {profile: {preset: 'auto', pinned}};
+    app.pinnedSlotState = () => ({window: null, state: 'CLOSED'});
+    app.groups = new Map([['workspace', [other, null, h.w]]]);
+    h.w.minimized = true;
+    h.notifyWindow('notify::minimized');
+    // The window comes back maximized, so the retile that would rebuild the grid is deferred.
+    h.w.minimized = false; h.w.flags = 3;
+    app.windows = () => [other, h.w];
+    h.notifyWindow('notify::minimized');
+    assert.deepEqual([...app.groups.get('workspace')], [other, null, h.w]);
+    const button = {
+        set_size() {}, set_position() {}, set_style() {}, add_style_class_name() {}, remove_style_class_name() {},
+        destroy() { assert.fail('the card must survive the window restored maximized'); },
+    };
+    app.pinnedPlaceholders = new Map([['0:1', {id: pinned[1], window: null, state: 'CLOSED',
+        button, title: {set_width() {}}}]]);
+    app.stackPinnedPlaceholders = () => {};
+    app.updatePinnedPlaceholders();
+    assert.equal(app.pinnedPlaceholders.get('0:1')?.button, button);
+});
+
 test('reserved slot cards stay under a maximized window instead of popping in after it', () => {
     const h = harness(), app = h.app;
     h.shellMain.overview = {visible: false};
