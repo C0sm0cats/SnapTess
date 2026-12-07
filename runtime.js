@@ -1744,7 +1744,10 @@ export default class SnapTess extends Extension {
                     while (slots.length < profile.slotCount) slots.push(null);
                 }
                 this.groups.set(key, slots);
-                this.tiledAreas?.set(monitor, {...this.area(monitor)});
+                // The work area is a GObject: its fields are accessors, so spreading it copies nothing.
+                const tiledArea = this.area(monitor);
+                this.tiledAreas?.set(monitor, {x: tiledArea.x, y: tiledArea.y,
+                    width: tiledArea.width, height: tiledArea.height});
                 const rects = this.slotRects(monitor, slots.length);
                 slots.forEach((w, i) => {
                     if (!w || w.fullscreen || this.awaitingShow(w)) return;

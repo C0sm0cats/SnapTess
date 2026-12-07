@@ -1555,7 +1555,10 @@ test('windows follow a work area that changed after they were tiled', () => {
     app.profileKey = () => '0:0:0';
     app.options = () => ({preset: 'auto', gap: 0, padding: 0});
     let area = {x: 0, y: 0, width: 800, height: 600};
-    app.area = () => ({...area});
+    // Like Mtk.Rectangle, the fields are accessors that an object spread does not copy.
+    class Rectangle { get x() { return area.x; } get y() { return area.y; }
+        get width() { return area.width; } get height() { return area.height; } }
+    app.area = () => new Rectangle();
     const placed = [];
     app.place = (w, rect) => placed.push(rect);
     app.schedule = compact => Object.getPrototypeOf(app).schedule.call(app, compact);
