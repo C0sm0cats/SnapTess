@@ -91,7 +91,7 @@ function harness(options = {}) {
     });
     const app = new Runtime();
     let previewState = '{}';
-    Object.assign(app, {records: new Map(), spaces: new Map(), deferredRetile: new Set(), running: true, busy: false, drag: null,
+    Object.assign(app, {records: new Map(), spaces: new Map(), deferredRetile: new Set(), tiledAreas: new Map(), running: true, busy: false, drag: null,
         settings: {get_strv: () => [], get_boolean: () => false, get_int: () => 12, get_double: () => 0.6,
             get_string: () => previewState, set_string: (_key, value) => { previewState = value; }}});
     app.appId = () => 'test.desktop';
@@ -1543,6 +1543,53 @@ test('fullscreen nested within maximize restores only when all special flags cle
     assert.equal(h.requests.length, 0);
     h.special(0); h.advance(250);
     assert.equal(h.requests.filter(r => r.type === 'resize').length, 1);
+});
+
+test('windows follow a work area that changed after they were tiled', () => {
+    const h = harness(), app = h.app;
+    h.settleInitial();
+    app.groups = new Map([['0:0:0', [h.w]]]);
+    app.profiles = {};
+    app.windows = () => [h.w];
+    app.key = () => '0:0:0';
+    app.profileKey = () => '0:0:0';
+    app.options = () => ({preset: 'auto', gap: 0, padding: 0});
+    let area = {x: 0, y: 0, width: 800, height: 600};
+    app.area = () => ({...area});
+    const placed = [];
+    app.place = (w, rect) => placed.push(rect);
+    app.schedule = compact => Object.getPrototypeOf(app).schedule.call(app, compact);
+    // A fixed dock is rebuilt after a monitor change: the windows were tiled
+    // while its space was free, then it reserves that space again.
+    app.tile(true);
+    assert.equal(placed.at(-1).height, 600);
+    area = {x: 0, y: 0, width: 800, height: 550};
+    app.workareasChanged();
+    h.advance(200);
+    assert.equal(placed.length, 2);
+    assert.equal(placed.at(-1).height, 550);
+    // An unchanged work area, as with an autohide dock, moves nothing.
+    app.workareasChanged();
+    h.advance(200);
+    assert.equal(placed.length, 2);
+    // The lock screen drops the dock's space: nothing moves until unlock.
+    area = {x: 0, y: 0, width: 800, height: 600};
+    app.locked = true;
+    app.workareasChanged();
+    h.advance(200);
+    assert.equal(placed.length, 2);
+    app.locked = false;
+    app.workareasChanged();
+    h.advance(200);
+    assert.equal(placed.length, 3);
+    assert.equal(placed.at(-1).height, 600);
+    // A maximized window defers the retile instead of moving the others under it.
+    area = {x: 0, y: 0, width: 800, height: 500};
+    h.special(3);
+    app.workareasChanged();
+    h.advance(200);
+    assert.equal(placed.length, 3);
+    assert.equal(app.deferredRetile.has('0:0:0'), true);
 });
 
 test('all windows opened during fullscreen reflow together after fullscreen exit', () => {

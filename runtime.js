@@ -94,6 +94,7 @@ export default class SnapTess extends Extension {
         this.redoHistory = [];
         this.pendingCompact = false;
         this.deferredRetile = new Set();
+        this.tiledAreas = new Map();
         this.busy = false;
         this.radiusReadbackReady = false;
         this.focusRadiusGeneration = 0;
@@ -286,6 +287,9 @@ export default class SnapTess extends Extension {
         }
         this.updateBorder();
         this.updatePinnedPlaceholders();
+        // A fixed dock gives its space back at unlock; windows tiled while it
+        // was gone, e.g. after a screen wake, follow it now.
+        this.workareasChanged();
     }
 
     connect(object, signal, callback) {
@@ -1644,6 +1648,7 @@ export default class SnapTess extends Extension {
             this.exitSwap(false); this.drag = null; this.resizeGrab = null;
             this.cancelLinkedResizeFrame();
             this.hideGuides(); this.clearPinnedPlaceholders();
+            this.tiledAreas?.clear();
             this.clearMotionGuides();
             this.clearSpaceTransitions();
             this.busy = true;
@@ -1739,6 +1744,7 @@ export default class SnapTess extends Extension {
                     while (slots.length < profile.slotCount) slots.push(null);
                 }
                 this.groups.set(key, slots);
+                this.tiledAreas?.set(monitor, {...this.area(monitor)});
                 const rects = this.slotRects(monitor, slots.length);
                 slots.forEach((w, i) => {
                     if (!w || w.fullscreen || this.awaitingShow(w)) return;
@@ -1755,10 +1761,19 @@ export default class SnapTess extends Extension {
         this.publishPreviewState();
     }
 
-    // A dock or panel that appears or hides changes the grid the reserved
-    // slots are drawn on, without any window moving.
+    // A dock or panel that reserves or releases space changes the grid. The
+    // reserved slots follow at once; the windows are tiled again when the area
+    // differs from the one they were placed on, e.g. a fixed dock rebuilt after
+    // a monitor change. An autohide dock reserves no space and moves nothing.
     workareasChanged() {
         if (this.pinnedPlaceholders?.size) this.updatePinnedPlaceholders();
+        if (!this.running || this.locked || !this.tiledAreas?.size) return;
+        const moved = [...this.tiledAreas].some(([monitor, tiled]) => {
+            if (monitor >= Main.layoutManager.monitors.length) return false;
+            const area = this.area(monitor);
+            return ['x', 'y', 'width', 'height'].some(side => Math.abs(area[side] - tiled[side]) > 1);
+        });
+        if (moved) this.schedule(false);
     }
 
     clearPinnedPlaceholders() {
@@ -3664,7 +3679,7 @@ export default class SnapTess extends Extension {
                 r.monitor = w.get_monitor(); r.space = 0; r.spaces = null;
             }
             this.spaces.clear(); this.groups.clear();
-            this.deferredRetile.clear();
+            this.deferredRetile.clear(); this.tiledAreas?.clear();
         } finally { this.busy = false; }
         this.schedule(true);
     }
