@@ -2835,6 +2835,39 @@ test('stopping keeps a window shown when it was minimized only before tiling', (
     assert.equal(w.minimized, false);
 });
 
+test('starting again shows the handle of the focused tiled window with its border', () => {
+    for (const tracked of [true, false]) {
+        const {app, w, shellDisplay} = stopHarness();
+        app.indicator.add_style_class_name = () => {};
+        app.restoreTiles = () => {}; app.restoreWindowSharing = () => {};
+        app.activeSpace = () => 0; app.windowInSpace = () => true;
+        app.tile = () => {};
+        const queued = [];
+        app.queueWindowActions = win => queued.push(win);
+        const other = {};
+        shellDisplay.focus_window = tracked ? w : other;
+        app.running = false;
+        app.setRunning(true);
+        assert.deepEqual(queued, tracked ? [w] : [], tracked ? 'tracked focus' : 'untracked focus');
+    }
+});
+
+test('unlocking shows the handle of the focused tiled window again', () => {
+    const {app, w, shellDisplay, shellMain} = stopHarness();
+    app.indicator.container = {visible: true}; app.indicator.menu = {close() {}};
+    for (const name of ['exitSwap', 'hideGuides', 'updateBorder', 'updatePinnedPlaceholders', 'workareasChanged'])
+        app[name] = () => {};
+    const queued = [];
+    app.queueWindowActions = win => queued.push(win);
+    shellDisplay.focus_window = w;
+    shellMain.sessionMode = {isLocked: true};
+    app.sessionModeChanged();
+    assert.deepEqual(queued, []);
+    shellMain.sessionMode = {isLocked: false};
+    app.sessionModeChanged();
+    assert.deepEqual(queued, [w]);
+});
+
 test('starting parks a shared window whose Spaces exclude the active one', () => {
     for (const [spaces, parked] of [[[1, 2], true], [[0, 2], false]]) {
         const {app, w, record} = stopHarness();

@@ -255,7 +255,7 @@ export default class SnapTess extends Extension {
         this.connect(Main.layoutManager, 'monitors-changed', () => this.monitorsChanged());
         // Swap mode holds a modal grab that would sit under the overview and keep the keyboard.
         this.connect(Main.overview, 'showing', () => { this.exitSwap(); this.hideGuides(); this.clearPinnedPlaceholders(); });
-        this.connect(Main.overview, 'hidden', () => { this.schedule(false); this.updateBorder(); });
+        this.connect(Main.overview, 'hidden', () => { this.schedule(false); this.updateBorder(); this.resumeWindowActions(); });
         this.connect(this.settings, 'changed', (_s, key) => this.settingsChanged(key));
         // metadata.json keeps SnapTess enabled on the lock screen, so locking
         // keeps the arrangement and its Spaces; only the UI is put away.
@@ -286,6 +286,7 @@ export default class SnapTess extends Extension {
             return;
         }
         this.updateBorder();
+        this.resumeWindowActions();
         this.updatePinnedPlaceholders();
         // A fixed dock gives its space back at unlock; windows tiled while it
         // was gone, e.g. after a screen wake, follow it now.
@@ -1643,6 +1644,7 @@ export default class SnapTess extends Extension {
                 }
             } finally { this.busy = false; }
             this.tile(true, true);
+            this.resumeWindowActions();
         } else {
             this.cancel(this.pending); this.pending = 0;
             this.exitSwap(false); this.drag = null; this.resizeGrab = null;
@@ -2837,6 +2839,13 @@ export default class SnapTess extends Extension {
                 this.showWindowActionHandle(true);
             }});
     }
+    // The border comes back with the focused window after anything that hid
+    // it; its handle comes back with it instead of waiting for a focus change.
+    resumeWindowActions() {
+        const w = global.display.focus_window;
+        if (w && this.records.has(w)) this.queueWindowActions(w);
+    }
+
     queueWindowActions(w, delay = 140) {
         if (this.actionsShowTimer && this.pendingActionWindow === w) return;
         this.cancel(this.actionsShowTimer);
@@ -3693,7 +3702,7 @@ export default class SnapTess extends Extension {
         this.clearPinnedPlaceholders();
         this.studio = new Studio(this);
         this.studio.dialog.connect('destroy', () => {
-            this.studio = null; this.updateBorder(); this.updatePinnedPlaceholders();
+            this.studio = null; this.updateBorder(); this.resumeWindowActions(); this.updatePinnedPlaceholders();
         });
         this.hideGuides(); this.studio.dialog.open();
     }
@@ -3706,7 +3715,7 @@ export default class SnapTess extends Extension {
         this.layoutSwitcher = switcher;
         switcher.dialog.connect('destroy', () => {
             if (this.layoutSwitcher !== switcher) return;
-            this.layoutSwitcher = null; this.updateBorder(); this.updatePinnedPlaceholders();
+            this.layoutSwitcher = null; this.updateBorder(); this.resumeWindowActions(); this.updatePinnedPlaceholders();
         });
         this.updateBorder();
         switcher.open();
