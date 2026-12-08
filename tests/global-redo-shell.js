@@ -118,8 +118,8 @@ export async function run() {
     await click(doomed, app.closeAction);
     for (let n = 0; n < 20 && app.records.has(doomed); n++) await Scripting.sleep(100);
     assert(!app.records.has(doomed) && app.records.has(left), 'the close button closes only the focused window');
-    await chord(Clutter.KEY_q);
-    assert(!app.running, 'Ctrl+Alt+Q stops tiling');
+    await chord(Clutter.KEY_t);
+    assert(!app.running, 'Ctrl+Alt+T stops tiling');
     await chord(Clutter.KEY_t);
     assert(app.running, 'Ctrl+Alt+T starts tiling');
     await chord(Clutter.KEY_t);

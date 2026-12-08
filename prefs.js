@@ -555,7 +555,7 @@ export default class SnapTessPreferences extends ExtensionPreferences {
             ['floating', 'Float focused window'], ['swap', 'Swap mode'], ['undo', 'Undo'], ['redo', 'Redo'],
             ['focus-left', 'Focus window to the left'], ['focus-right', 'Focus window to the right'],
             ['focus-up', 'Focus window above'], ['focus-down', 'Focus window below'],
-            ['space-1', 'Monitor space 1'], ['space-2', 'Monitor space 2'], ['space-3', 'Monitor space 3'], ['stop', 'Stop and restore']];
+            ['space-1', 'Monitor space 1'], ['space-2', 'Monitor space 2'], ['space-3', 'Monitor space 3']];
         // Two actions on one combination leave one of them dead: name the
         // action that already holds it. GNOME's own shortcuts are not checked.
         const sameShortcut = (keyval, mods, accelerator) => {

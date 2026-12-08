@@ -117,7 +117,7 @@ export default class SnapTess extends Extension {
         Main.panel.addToStatusArea(this.uuid, this.indicator);
         this.statusItem = new PopupMenu.PopupMenuItem('', {reactive: false, style_class: 'snaptess-panel-status'});
         this.indicator.menu.addMenuItem(this.statusItem);
-        this.switchItem = new PopupMenu.PopupSwitchMenuItem('Arrange windows', false);
+        this.switchItem = new PopupMenu.PopupSwitchMenuItem('Tiling', false);
         this.switchItem.connect('toggled', (_item, value) => this.setRunning(value));
         this.indicator.menu.addMenuItem(this.switchItem);
         this.indicator.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
@@ -139,8 +139,6 @@ export default class SnapTess extends Extension {
         this.layoutSwitcherItem = this.indicator.menu.addAction('Change layout…', () => this.openLayoutSwitcher());
         this.studioItem = this.indicator.menu.addAction('Layout Studio…', () => this.openStudio());
         this.indicator.menu.addAction('Preferences', () => this.openPreferences());
-        this.indicator.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this.stopItem = this.indicator.menu.addAction('Stop and restore windows', () => this.setRunning(false));
         this.indicator.menu.connect('open-state-changed', (_menu, open) => { if (open) this.updateMenuSensitivity(); });
         this.border = new WindowBorder();
         this.previewContent = new St.BoxLayout({style_class: 'snaptess-target-content'});
@@ -230,7 +228,7 @@ export default class SnapTess extends Extension {
             floating: () => this.toggleFloating(),
             'focus-left': () => this.focusDirection('left'), 'focus-right': () => this.focusDirection('right'),
             'focus-up': () => this.focusDirection('up'), 'focus-down': () => this.focusDirection('down'),
-            swap: () => this.toggleSwap(), undo: () => this.undo(), redo: () => this.redo(), stop: () => this.setRunning(false),
+            swap: () => this.toggleSwap(), undo: () => this.undo(), redo: () => this.redo(),
             'space-1': () => this.switchSpace(0, this.keyboardMonitor()),
             'space-2': () => this.switchSpace(1, this.keyboardMonitor()),
             'space-3': () => this.switchSpace(2, this.keyboardMonitor()),
@@ -1659,9 +1657,13 @@ export default class SnapTess extends Extension {
                     this.cancel(r.restoreTimer); r.restoreTimer = 0;
                     this.cancel(r.settleTimer); r.settleTimer = 0;
                     r.restorePending = false; r.restoreUntil = 0; r.restoreQuietUntil = 0;
-                    const state = r.original && this.originalState(w, r);
-                    if (r.parked || r.restoreParked) { w.unminimize(); r.parked = false; r.restoreParked = false; }
-                    if (state) this.restore(w, state);
+                    // Stopping leaves every window where it is: visible windows stay
+                    // in their tiles and windows parked for a hidden Space stay
+                    // minimized. Only a scaled window gets its original geometry
+                    // back, since nothing keeps its scale once stopped.
+                    r.parked = false; r.restoreParked = false;
+                    if (r.original && r.visualScale < 0.999) this.restore(w, {...r.original, minimized: w.minimized});
+                    else this.resetWindowScale(w, true);
                     r.scaleMinimum = null; r.learnedMinimum = null;
                     r.linkedResizePending = false;
                     r.linkedResizeEligible = false;
@@ -2427,7 +2429,6 @@ export default class SnapTess extends Extension {
         this.undoItem?.setSensitive(this.running && this.history.length > 0);
         this.redoItem?.setSensitive(this.running && (this.redoHistory?.length ?? 0) > 0);
         for (const {menu} of this.monitorMenus ?? []) menu.setSensitive(this.running);
-        this.stopItem?.setSensitive(this.running);
     }
     updatePanelStatus() {
         if (!this.statusItem) return;

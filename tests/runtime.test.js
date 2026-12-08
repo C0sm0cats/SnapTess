@@ -2770,38 +2770,37 @@ function stopHarness() {
     return {...h, restored};
 }
 
-test('stopping keeps a window the user minimized after tiling minimized', () => {
+test('stopping keeps a window the user minimized minimized and in place', () => {
     const {app, w, restored} = stopHarness();
+    app.resetWindowScale = () => {};
     w.minimize();
     app.setRunning(false);
     assert.equal(w.minimized, true);
-    assert.equal(restored[0][1].width, 300, 'original geometry is still restored');
-    assert.equal(restored[0][1].minimized, true);
+    assert.equal(restored.length, 0, 'no window goes back to its original geometry');
 });
 
-test('stopping re-maximizes a window that was maximized before tiling', () => {
-    const {app, w, record} = stopHarness();
-    delete app.restore;
-    const flags = [], requested = [];
-    app.resetWindowScale = () => {};
-    app.place = () => assert.fail('a maximized original is not placed in a tile');
-    app.requestWindowGeometry = (win, reason, state) => requested.push([win, state]);
-    w.unmaximize = () => {};
-    w.set_maximize_flags = value => flags.push(value);
-    record.original = {...record.original, maximized: 3};
+test('stopping leaves visible windows in their tiles', () => {
+    const {app, w, record, restored} = stopHarness();
+    const resets = [];
+    app.resetWindowScale = (win, clear) => resets.push([win, clear]);
+    record.original = {...record.original, maximized: 3, minimized: true};
     app.setRunning(false);
-    assert.deepEqual(flags, [3]);
-    assert.equal(requested.length, 1, 'the original geometry is still requested');
+    assert.equal(app.running, false);
+    assert.equal(restored.length, 0, 'neither the original geometry nor its maximized state comes back');
+    assert.deepEqual(resets, [[w, true]]);
     assert.equal(w.minimized, false);
+    assert.equal(record.original, null);
 });
 
-test('stopping shows windows SnapTess minimized for an inactive Space', () => {
+test('stopping keeps windows of a hidden Space minimized', () => {
     for (const flag of ['parked', 'restoreParked']) {
-        const {app, w, record} = stopHarness();
+        const {app, w, record, restored} = stopHarness();
+        app.resetWindowScale = () => {};
         w.minimize(); record[flag] = true;
         app.setRunning(false);
-        assert.equal(w.minimized, false, flag);
-        assert.equal(record[flag], false, flag);
+        assert.equal(w.minimized, true, flag);
+        assert.equal(record.parked || record.restoreParked, false, flag);
+        assert.equal(restored.length, 0, flag);
     }
 });
 
@@ -2828,11 +2827,41 @@ test('restoring a saved layout never hides a user-minimized surplus window', () 
     assert.equal(w.minimized, true);
 });
 
-test('stopping keeps a window shown when it was minimized only before tiling', () => {
+
+test('stopping restores a scaled window, minimized if its Space is hidden', () => {
+    for (const hidden of [false, true]) {
+        const {app, w, record, restored} = stopHarness();
+        record.visualScale = 0.8;
+        if (hidden) { w.minimize(); record.parked = true; }
+        app.setRunning(false);
+        assert.equal(restored.length, 1, 'the scaled window gets its original geometry back');
+        assert.equal(restored[0][1].width, 300);
+        assert.equal(restored[0][1].minimized, hidden);
+        assert.equal(w.minimized, hidden);
+    }
+});
+
+test('the tray has a single Tiling switch and no separate stop action', () => {
+    const {app} = stopHarness();
+    const source = app.enable.toString();
+    assert.match(source, /PopupSwitchMenuItem\('Tiling'/);
+    assert.match(source, /'toggled', \(_item, value\) => this\.setRunning\(value\)\)/);
+    assert.doesNotMatch(source, /stopItem|stop: \(\)/);
+});
+
+test('starting after stopping parks windows of hidden Spaces again', () => {
     const {app, w, record} = stopHarness();
-    record.original.minimized = true;
+    app.resetWindowScale = () => {};
+    w.minimize(); record.parked = true;
     app.setRunning(false);
-    assert.equal(w.minimized, false);
+    app.indicator.add_style_class_name = () => {};
+    app.restoreTiles = () => {}; app.restoreWindowSharing = () => {};
+    app.snapshot = () => ({x: 0, y: 0, width: 10, height: 10, monitor: 0});
+    app.activeSpace = () => 0; app.windowInSpace = () => false;
+    app.tile = () => {}; app.resumeWindowActions = () => {};
+    app.setRunning(true);
+    assert.equal(record.parked, true);
+    assert.equal(w.minimized, true);
 });
 
 test('starting again shows the handle of the focused tiled window with its border', () => {
@@ -3507,7 +3536,7 @@ function restartHarness() {
     app.switchItem = {setToggleState() {}};
     app.indicator = {add_style_class_name() {}, remove_style_class_name() {}};
     app.clearPinnedPlaceholders = () => {}; app.clearMotionGuides = () => {}; app.clearSpaceTransitions = () => {};
-    app.cancelLinkedResizeFrame = () => {};
+    app.cancelLinkedResizeFrame = () => {}; app.resetWindowScale = () => {};
     const open = h.open;
     h.open = (id, name) => {
         const win = open(id, name);
@@ -3551,7 +3580,7 @@ test('windows of a hidden Space are put aside again after a restart', () => {
     assert.equal(hidden.minimized, true);
     assert.equal(shown.minimized, false);
     app.setRunning(false, true);
-    assert.equal(hidden.minimized, false, 'stopping shows every window');
+    assert.equal(hidden.minimized, true, 'stopping keeps the hidden Space minimized');
     app.setRunning(true, true);
     assert.deepEqual(h.names(), ['X1']);
     assert.equal(hidden.minimized, true);

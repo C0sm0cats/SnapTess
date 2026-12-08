@@ -70,7 +70,7 @@ export async function run() {
     const originals=windows.map(w=>app.snapshot(w));
     app.updateMenuSensitivity();
     assert(!app.arrangeItem.sensitive && !app.floatItem.sensitive && !app.swapItem.sensitive &&
-        !app.undoItem.sensitive && !app.redoItem.sensitive && !app.spaceMenu.sensitive && !app.stopItem.sensitive,
+        !app.undoItem.sensitive && !app.redoItem.sensitive && !app.spaceMenu.sensitive,
         'tray disables arrangement actions while SnapTess is off');
     // Stopping forgets Spaces and Undo: the menu must not promise a pause.
     assert(app.statusItem.label.text==='SnapTess  ·  OFF',`stopped status reads OFF: ${app.statusItem.label.text}`);
@@ -104,7 +104,7 @@ export async function run() {
         stream.close(null); app.indicator.menu.close();
     }
     app.updateMenuSensitivity();
-    assert(app.arrangeItem.sensitive && app.spaceMenu.sensitive && app.stopItem.sensitive,
+    assert(app.arrangeItem.sensitive && app.spaceMenu.sensitive,
         'tray enables global arrangement actions while SnapTess is active');
     let rects=windows.map(w=>w.get_frame_rect());
     for(let i=0;i<4;i++) for(let j=i+1;j<4;j++) {

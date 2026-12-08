@@ -26,7 +26,7 @@ SnapTess is a standalone GNOME Shell extension. It starts off: enabling it does 
 - **Drag to snap:** move a tiled window by its title bar, see the translucent target, and release. Same-display drops swap; cross-display drops insert, as the target label says, and reflow both displays. A window dropped on the empty tile pinned for its own app takes that tile; an empty tile pinned for another app rejects the drop. On the same display, a window swaps with a tile whose app is opening and the launch follows to the tile it left. From another display, a window fills the free tile it is aimed at, or otherwise the first empty tile pinned for its app. Press Escape during the drag to put the window back on its tile.
 - **Directional focus:** press Ctrl+Super+arrow to activate a neighboring tiled window without moving it. Keep typing immediately; no navigation mode is needed.
 - **Linked tile resize:** drag a shared window edge or corner to resize neighboring tiles, with movement continuing into further tiles when a neighbor reaches its minimum. Proportions are saved for that display and space. Escape during the drag cancels the resize. Undo restores the previous arrangement; Arrange again (Ctrl+Alt+R) resets the proportions.
-- **Three spaces per display:** independent window groups within each native GNOME workspace. Switching parks windows with native minimization; stopping reveals and restores them. Locking the screen keeps tiling and the Spaces as they are.
+- **Three spaces per display:** independent window groups within each native GNOME workspace. Switching parks windows with native minimization; turning tiling off keeps them minimized. Locking the screen keeps tiling and the Spaces as they are.
 - **Stay in control:** floating windows, app exclusions, configurable compaction, maximize/fullscreen freeze, focused-window outline, animated guides, saved layout/app order, and ten-level arrangement undo.
 - **Pinned slots:** a compact card marks a reserved tile when its app is minimized, floating, or closed. Click it to restore, retile, or reopen the app; unpinned empty tiles stay clear. The card says **NO WINDOW** when the app is open in the Space without a window for that tile; clicking it opens the app for the tile.
 - **Import and export:** save named layouts and per-space profiles as a JSON file from Preferences, then import them on another installation. Import adds layouts and profiles without replacing existing ones.
@@ -43,7 +43,7 @@ gnome-extensions install --force snaptess@c0sm0cats.github.io.shell-extension.zi
 
 On first installation, log out and back in so GNOME discovers the extension. Then enable SnapTess in the Extensions app or run `gnome-extensions enable snaptess@c0sm0cats.github.io`.
 
-Open the grid icon in the top panel, or press **Ctrl+Alt+T** to begin arranging. **Ctrl+Alt+P** opens Layout Studio. Stop with **Ctrl+Alt+Q** to restore the original window geometry.
+Open the grid icon in the top panel, or press **Ctrl+Alt+T** to begin arranging. **Ctrl+Alt+P** opens Layout Studio. Turn **Tiling** off in the panel menu (or press **Ctrl+Alt+T** again) to stop: every window stays where it is. Visible windows keep their tiles and windows of hidden Spaces stay minimized; only windows scaled to fit their tile return to their original size. Disabling or updating the extension stops it the same way.
 
 If another tiling extension is enabled, disable its automatic placement and overlapping shortcuts before using SnapTess. To remove SnapTess:
 
@@ -58,7 +58,7 @@ All shortcuts can be changed or disabled in Preferences. Super is usually the Wi
 
 | Shortcut | Action |
 |---|---|
-| Ctrl+Alt+T | Start / stop tiling and restore |
+| Ctrl+Alt+T | Start / stop tiling (windows stay in place) |
 | Ctrl+Alt+P | Layout Studio |
 | Ctrl+Alt+L | Change layout |
 | Ctrl+Alt+R | Arrange again and reset manually resized tile proportions |
@@ -68,7 +68,6 @@ All shortcuts can be changed or disabled in Preferences. Super is usually the Wi
 | Ctrl+Alt+Z | Undo the last manual arrangement |
 | Ctrl+Alt+Y | Redo the last undone manual arrangement |
 | Ctrl+Alt+1 / 2 / 3 | Switch space on the focused display |
-| Ctrl+Alt+Q | Stop and restore windows |
 
 **Focus navigation:** while tiling is active, Ctrl+Super+arrow activates a visible tiled window on the same display and in the current SnapTess space. It skips empty, minimized and floating tiles, prefers windows in the same row or column, and uses the current geometry after resizing. With no window in that direction, focus stays put; it never wraps around or switches spaces. These defaults avoid GNOME's Ctrl+Alt+arrow workspace shortcuts. Focus navigation is inactive during swap, drag/resize, Overview and the layout dialogs.
 

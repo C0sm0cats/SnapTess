@@ -60,8 +60,6 @@
 </key>
 <key name="redo" type="as"><default>['&lt;Control&gt;&lt;Alt&gt;y']</default><summary>Redo</summary>
 </key>
-<key name="stop" type="as"><default>['&lt;Control&gt;&lt;Alt&gt;q']</default><summary>Stop</summary>
-</key>
 <key name="independent-padding" type="b"><default>false</default><summary>Use independent screen edge spacing</summary></key>
 <key name="padding-top" type="i"><default>12</default><summary>Top screen edge spacing</summary><range min="0" max="64"/></key>
 <key name="padding-right" type="i"><default>12</default><summary>Right screen edge spacing</summary><range min="0" max="64"/></key>
