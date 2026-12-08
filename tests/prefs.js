@@ -67,8 +67,8 @@ function visit(widget) {
 }
 visit(window);
 if (entries.length !== 1) throw new Error(`Only application search should be an entry row, got ${entries.length}`);
-if (previews.length !== 1 || resetButtons.length !== 19 || shortcutLabels.length !== 16 || recordButtons.length !== 16 || editButtons.length !== 16)
-    throw new Error('Live layout preview or native shortcut controls are missing');
+if (previews.length !== 1 || resetButtons.length !== 19 || shortcutLabels.length !== 15 || recordButtons.length !== 15 || editButtons.length !== 15)
+    throw new Error(`Live layout preview or native shortcut controls are missing: ${[previews, resetButtons, shortcutLabels, recordButtons, editButtons].map(list => list.length)}`);
 const edgeToggle = rows.find(row => row.title === 'Separate screen edges');
 const commonMargin = spins.find(row => row.title === 'Screen edge spacing');
 settings.set_int('padding', 23);

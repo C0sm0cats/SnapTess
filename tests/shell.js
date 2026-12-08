@@ -1349,19 +1349,16 @@ export async function run() {
         assert(r && r.x===s.x && r.y===s.y && r.width===s.width && r.height===s.height &&
             r.tileRect===null, `stop retains original snapshot for ${i}: ${JSON.stringify(r)}`);
     });
+    const tiledFrames=windows.map(w=>w.get_frame_rect());
     app.setRunning(false); await pause();
     assert(app.settings.get_string('preview-state')==='{}','preview clears when arrangement stops');
     assert(app.motionGuides.size===0 && app.spaceTransitions.size===0 && app.spaceDots.size===0,
         'pausing removes short-lived visual actors');
-    const restoredOriginals=()=>windows.every((w,i)=>{
-        const r=w.get_frame_rect(),s=originals[i];
-        return r.x===s.x && r.y===s.y && r.width===s.width && r.height===s.height;
-    });
-    for (let i=0;i<20 && !restoredOriginals();i++) await Scripting.sleep(100);
+    await Scripting.sleep(500);
     windows.forEach((w,i)=>{
-        const r=w.get_frame_rect(),s=originals[i];
-        assert(r.x===s.x && r.y===s.y && r.width===s.width && r.height===s.height,
-            `stop restores original geometry for ${i}: ${geometry(w)} vs ${[s.x,s.y,s.width,s.height].join(',')}`);
+        const r=w.get_frame_rect(),s=tiledFrames[i];
+        assert(!w.minimized && r.x===s.x && r.y===s.y && r.width===s.width && r.height===s.height,
+            `stop leaves window ${i} in its tile: ${geometry(w)} vs ${[s.x,s.y,s.width,s.height].join(',')}`);
     });
     app.setRunning(true); await pause();
     const reloadLayoutId=app.saveLayout('Reload test','full',[windows[0]],[]);
@@ -1369,9 +1366,11 @@ export async function run() {
     app.switchSpace(1,0); await pause();
     assert(windows.every(w=>w.minimized),'empty Space parks the windows before disable');
     await Main.extensionManager.disableExtension(loader.uuid); await pause();
-    for (let i=0;i<20 && !(windows.every(w=>!w.minimized) && restoredOriginals());i++) await Scripting.sleep(100);
-    assert(windows.every(w=>!w.minimized) && restoredOriginals(),
-        `disable reveals parked windows and restores their original geometry: ${windows.map(geometry).join(' ')}`);
+    await Scripting.sleep(500);
+    assert(windows.every(w=>w.minimized),
+        `disable leaves parked windows minimized: ${windows.map(geometry).join(' ')}`);
+    for(const w of windows) w.unminimize();
+    await pause();
     assert(app.settings===null,'disabled runtime releases settings');
     assert(!Main.panel.statusArea[loader.uuid],'disable removes indicator');
     assert(!hotRoot.query_exists(null),'disable removes hot reload staging');

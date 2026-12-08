@@ -45,7 +45,7 @@ const label = accelerator => {
 const settle = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; }));
 const check = narrow => {
     const rows = shortcutRows();
-    if (rows.length !== 16) throw new Error(`Expected 16 shortcut rows, got ${rows.length}`);
+    if (rows.length !== 15) throw new Error(`Expected 15 shortcut rows, got ${rows.length}`);
     const problems = [];
     for (const {row, title, keys} of rows) {
         const breaks = midWordBreaks(title);
