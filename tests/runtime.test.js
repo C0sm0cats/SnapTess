@@ -1334,6 +1334,7 @@ test('closed pinned cards use the window grid despite trailing unpinned profile 
     const slots = geometry.reserveAppSlots(windows, pinned, w => w.id);
     assert.equal(slots.length, 15);
     app.groups = new Map([['workspace', slots]]);
+    app.windows = () => app.groups.get('workspace').filter(Boolean);
     for (const [preset, count] of [['auto', 15], ['4x4', 15], ['auto', 15], ['4x3', 12], ['auto', 15]]) {
         app.profiles.profile.preset = preset;
         app.profiles.profile.pinned = pinned.map((id, i) => i < count ? id : null);
@@ -1374,6 +1375,38 @@ test('a window restored maximized keeps the empty slots and the cards under it',
     app.stackPinnedPlaceholders = () => {};
     app.updatePinnedPlaceholders();
     assert.equal(app.pinnedPlaceholders.get('0:1')?.button, button);
+});
+
+test('a pinned window minimized or closed under a maximized one shows its card at once', () => {
+    for (const state of ['MINIMIZED', 'CLOSED']) {
+        const h = harness(), app = h.app;
+        h.shellMain.overview = {visible: false};
+        app.spaceTransitions = new Set();
+        app.key = () => 'workspace'; app.profileKey = () => 'profile'; app.activeSpace = () => 0;
+        const maximized = {get_maximize_flags: () => 3, fullscreen: false};
+        app.records.set(maximized, {});
+        const pinned = [null, 'app-1.desktop'];
+        app.profiles = {profile: {preset: 'auto', pinned}};
+        app.pinnedSlotState = () => ({window: state === 'MINIMIZED' ? h.w : null, state});
+        // The retile is deferred by the maximized window, so the group still holds the pinned window.
+        app.groups = new Map([['workspace', [maximized, h.w]]]);
+        app.windows = () => [maximized];
+        app.schedule = () => {};
+        const button = {
+            set_size() {}, set_position() {}, set_style() {}, add_style_class_name() {}, remove_style_class_name() {},
+            destroy() { assert.fail(`${state}: the card must stay while the retile is deferred`); },
+        };
+        app.pinnedPlaceholders = new Map([['0:1', {id: pinned[1], window: state === 'MINIMIZED' ? h.w : null,
+            state, button, title: {set_width() {}}}]]);
+        app.stackPinnedPlaceholders = () => {};
+        const updates = [];
+        const update = app.updatePinnedPlaceholders.bind(app);
+        app.updatePinnedPlaceholders = () => { updates.push(state); update(); };
+        if (state === 'MINIMIZED') { h.w.minimized = true; h.notifyWindow('notify::minimized'); }
+        else { app.records.delete(h.w); h.notifyWindow('unmanaged'); }
+        assert.equal(updates.length, 1, `${state}: cards update without waiting for the retile`);
+        assert.equal(app.pinnedPlaceholders.get('0:1')?.button, button, state);
+    }
 });
 
 test('reserved slot cards stay under a maximized window instead of popping in after it', () => {

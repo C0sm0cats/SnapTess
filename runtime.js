@@ -540,6 +540,7 @@ export default class SnapTess extends Extension {
                 this.resizeGrab = null;
             }
             if (this.swapWindow === w) this.exitSwap(false);
+            this.updatePinnedPlaceholders();
             this.schedule(this.settings.get_boolean('compact-close'));
         };
         watch('unmanaged', untrack);
@@ -587,6 +588,7 @@ export default class SnapTess extends Extension {
                 record.space = this.activeSpace(w.get_monitor());
                 if (record.spaces) record.spaces.add(record.space);
             }
+            this.updatePinnedPlaceholders();
             this.schedule(this.settings.get_boolean('compact-minimize'));
         });
         for (const signal of ['notify::maximized-horizontally', 'notify::maximized-vertically',
@@ -1885,9 +1887,12 @@ export default class SnapTess extends Extension {
             const slots = this.groups.get(this.key(monitor, space)) ?? [];
             // Trailing unpinned entries must not select a larger grid than the windows use.
             const rects = this.slotRects(monitor, slots.length, space);
+            // A window minimized or closed while a maximized one defers the retile
+            // still holds its slot: its card must show now, not after the retile.
+            const live = new Set(this.windows(monitor, space));
             for (let index = 0; index < pins.length; index++) {
                 const id = pins[index], rect = rects[index];
-                if (!id || slots[index] || !rect) continue;
+                if (!id || live.has(slots[index]) || !rect) continue;
                 const {window, state} = this.pinnedSlotState(id, monitor, space, index, used);
                 if (window) used.add(window);
                 desired.set(`${monitor}:${index}`, {id, rect, monitor, space, index, window, state});
