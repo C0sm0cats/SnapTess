@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {layout, autoLayout, capacity, fitMinimumSize, frameScalePivot, nearestSlot, directionalFocusSlot, reconcileSlots,
-    activePinnedSlots, reserveAppSlots, edgeNeighbors, swapNeighbor, PRESETS, sortedSavedLayouts,
+    activePinnedSlots, reserveAppSlots, edgeNeighbors, swapNeighbor, PRESETS, sortedSavedLayouts, fitCustomSlots,
     resizeDivider, advanceLinkedResize, resizedLayout, resizeOffsets} from '../lib/layout.js';
 
 function assertPartition(rects, base, gap = 12) {
@@ -529,4 +529,24 @@ test('adaptive classic presets grow and shrink to the window count while Custom 
     const tiles = [{x: 0, y: 0, width: .7, height: 1}, {x: .7, y: 0, width: .3, height: 1}];
     assert.deepEqual(layout(area, 1, {preset: 'custom', tiles, adaptive: true}),
         layout(area, 2, {preset: 'custom', tiles}).slice(0, 1));
+});
+test('a custom layout comes back once a window beyond its tiles leaves', () => {
+    const app = w => w.app;
+    for (const pinAll of [true, false]) {
+        const windows = Array.from({length: 4}, (_, i) => ({app: `a${i}`}));
+        const pins = pinAll ? windows.slice(0, 3).map(app) : [null, null, null];
+        let slots = fitCustomSlots(reserveAppSlots(reconcileSlots(windows.slice(0, 3), windows, false), pins, app, false), 3, pins);
+        assert.equal(slots.length, 4);
+        slots = fitCustomSlots(reserveAppSlots(reconcileSlots(slots, windows.slice(0, 3), false), pins, app, false, slots), 3, pins);
+        assert.deepEqual(slots, windows.slice(0, 3));
+    }
+});
+test('a window beyond custom tiles takes a free unpinned tile, never a pinned one', () => {
+    const a = {}, b = {}, c = {}, extra = {};
+    assert.deepEqual(fitCustomSlots([null, b, c, extra], 3, [null, 'b', 'c']), [extra, b, c]);
+    assert.deepEqual(fitCustomSlots([null, b, c, extra], 3, ['a', 'b', 'c']), [null, b, c, extra]);
+    assert.deepEqual(fitCustomSlots([a, null], 3, []), [a, null, null]);
+    const d = {};
+    assert.deepEqual(fitCustomSlots([a, null, b, c, d], 3, [null, null, 'b']), [a, c, b, d]);
+    assert.deepEqual(fitCustomSlots([a, null, b, c, null, d], 3, [null, 'x', 'b']), [a, null, b, c, d]);
 });

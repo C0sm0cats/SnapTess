@@ -12,7 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {layout, autoLayout, PRESETS, capacity, fitMinimumSize, largerSize, frameScalePivot, nearestSlot, directionalFocusSlot, reconcileSlots,
-    activePinnedSlots, reserveAppSlots, edgeNeighbors, swapNeighbor, advanceLinkedResize, resizedLayout, resizeOffsets, validCustomTiles} from './lib/layout.js';
+    activePinnedSlots, reserveAppSlots, edgeNeighbors, swapNeighbor, advanceLinkedResize, resizedLayout, resizeOffsets, validCustomTiles, fitCustomSlots} from './lib/layout.js';
 import {validSavedLayout} from './lib/archive.js';
 import {Studio} from './lib/studio.js';
 import {LayoutSwitcher} from './lib/layout-switcher.js';
@@ -416,6 +416,18 @@ export default class SnapTess extends Extension {
         if (tracked && !tracked.is_window_backed()) return tracked;
         const id = this.launchedDesktopId(w) ?? this.executableDesktopId(w);
         return id ? Shell.AppSystem.get_default().lookup_app(id) ?? tracked : tracked;
+    }
+
+    // The app of a saved or pinned ID: its desktop entry, or else the app of an
+    // open window with that ID, so a window without one keeps its icon and name.
+    appForId(id) {
+        if (!id || typeof id !== 'string') return null;
+        const appSystem = Shell.AppSystem.get_default();
+        const app = appSystem.lookup_app(id) ?? (id.endsWith('.desktop') ? null : appSystem.lookup_app(`${id}.desktop`));
+        if (app) return app;
+        const normalize = value => (value ?? '').replace(/\.desktop$/i, '').toLowerCase();
+        const w = [...(this.records?.keys() ?? [])].find(item => normalize(this.appId(item)) === normalize(id));
+        return w ? this.windowApp(w) : null;
     }
 
     launchedDesktopId(w) {
@@ -1744,11 +1756,10 @@ export default class SnapTess extends Extension {
                     pinned = [...pinned];
                     for (const index of launching) pinned[index] = LAUNCHING;
                 }
-                const slots = reserveAppSlots(reconcileSlots(previous, windows, compact && profile?.preset !== 'custom'), pinned,
+                let slots = reserveAppSlots(reconcileSlots(previous, windows, compact && profile?.preset !== 'custom'), pinned,
                     w => this.appId(w), compact && profile?.preset !== 'custom', previous);
-                if (profile?.preset === 'custom' && profile.slotCount) {
-                    while (slots.length < profile.slotCount) slots.push(null);
-                }
+                if (profile?.preset === 'custom')
+                    slots = fitCustomSlots(slots, profile.slotCount ?? profile.tiles?.length, pinned);
                 this.groups.set(key, slots);
                 // The work area is a GObject: its fields are accessors, so spreading it copies nothing.
                 const tiledArea = this.area(monitor);
@@ -1908,8 +1919,7 @@ export default class SnapTess extends Extension {
         for (const [key, entry] of desired) {
             let current = this.pinnedPlaceholders.get(key);
             if (!current) {
-                const appSystem = Shell.AppSystem.get_default();
-                const app = appSystem.lookup_app(entry.id) ?? appSystem.lookup_app(`${entry.id}.desktop`);
+                const app = this.appForId(entry.id);
                 const name = app?.get_name() ?? entry.id.replace(/\.desktop$/i, '');
                 const available = Boolean(entry.window || app?.get_app_info?.());
                 const unavailable = entry.state === 'CLOSED' && !available;
@@ -3736,132 +3746,139 @@ export default class SnapTess extends Extension {
         if (!changes.length || changes.some(c => c.preset === 'custom' && !validCustomTiles(c.tiles))) return false;
         if (!this.running) this.setRunning(true);
         const before = this.captureCheckpoint();
-        this.switchSpace(focus.space, focus.monitor);
-        const workspace = global.workspace_manager.get_active_workspace();
-        const claimed = new Map();
-        const plans = changes.map(change => {
-            const local = new Set();
-            const slots = change.windows.map(w => {
-                if (!w || !this.records.has(w) || w.get_workspace() !== workspace || local.has(w) ||
-                    (claimed.has(w) && claimed.get(w) !== change.monitor)) return null;
-                local.add(w); claimed.set(w, change.monitor); return w;
-            });
-            // A tile that already holds a window has nothing to open.
-            return {...change, slots, opening: change.apps?.map((id, i) => slots[i] ? null : id)};
-        });
-        // An app already launching must not reclaim a tile cleared by a later
-        // Apply or Reset. Keep its requests in other Spaces intact.
-        const normalize = id => id?.toLowerCase().replace(/\.desktop$/i, '');
-        for (const [id, requests] of [...(this.pendingLayoutApps ?? [])]) {
-            const kept = new Map(requests.filter(pending => pending.workspace === workspace).map(pending => [pending, []]));
-            const taken = new Map(plans.map(plan => [plan, new Set()])), moving = [];
-            for (const [pending, targets] of kept) {
-                for (const target of this.pendingTargets(pending)) {
-                    const plan = plans.find(item => item.monitor === target.monitor && item.space === target.space);
-                    if (!plan) targets.push(target);
-                    else if (plan.reset) continue;
-                    else if (!(target.index >= 0)) {
-                        if ([...(plan.apps ?? []), ...(plan.pinned ?? [])].some(appId => normalize(appId) === id)) targets.push(target);
-                    } else if (!plan.slots[target.index] && !taken.get(plan).has(target.index) &&
-                        [plan.apps, plan.pinned, plan.launching].some(apps => normalize(apps?.[target.index]) === id)) {
-                        taken.get(plan).add(target.index); targets.push(target);
-                    } else if (!pending.expired) moving.push([pending, target, plan]);
-                }
-            }
-            // A launch whose tile was moved follows it to a tile the new
-            // arrangement still opens for its app; otherwise it is cancelled.
-            for (const [pending, target, plan] of moving) {
-                const index = (plan.opening ?? plan.launching ?? []).findIndex((appId, i) =>
-                    normalize(appId) === id && !plan.slots[i] && !taken.get(plan).has(i));
-                if (index < 0) continue;
-                taken.get(plan).add(index); kept.get(pending).push({...target, index});
-            }
-            for (const [pending, targets] of kept) {
-                if (!targets.length && !pending.expired) this.cancelLaunch(id, pending);
-                this.setPendingTargets(id, pending, targets);
-            }
-        }
-        this.busy = true;
+        // An error part way leaves windows minimized and the new profiles in
+        // place: keep an Undo step back to the arrangement before it.
         try {
-            for (const [key, group] of this.groups)
-                if (key.startsWith(`${this.workspaceIndex()}:`))
-                    this.groups.set(key, group.filter(w => !claimed.has(w) || claimed.get(w) === Number(key.split(':')[1])));
-            for (const {monitor, space, slots, reset, releaseWindows = []} of plans) {
+            this.switchSpace(focus.space, focus.monitor);
+            const workspace = global.workspace_manager.get_active_workspace();
+            const claimed = new Map();
+            const plans = changes.map(change => {
+                const local = new Set();
+                const slots = change.windows.map(w => {
+                    if (!w || !this.records.has(w) || w.get_workspace() !== workspace || local.has(w) ||
+                        (claimed.has(w) && claimed.get(w) !== change.monitor)) return null;
+                    local.add(w); claimed.set(w, change.monitor); return w;
+                });
+                // A tile that already holds a window has nothing to open.
+                return {...change, slots, opening: change.apps?.map((id, i) => slots[i] ? null : id)};
+            });
+            // An app already launching must not reclaim a tile cleared by a later
+            // Apply or Reset. Keep its requests in other Spaces intact.
+            const normalize = id => id?.toLowerCase().replace(/\.desktop$/i, '');
+            for (const [id, requests] of [...(this.pendingLayoutApps ?? [])]) {
+                const kept = new Map(requests.filter(pending => pending.workspace === workspace).map(pending => [pending, []]));
+                const taken = new Map(plans.map(plan => [plan, new Set()])), moving = [];
+                for (const [pending, targets] of kept) {
+                    for (const target of this.pendingTargets(pending)) {
+                        const plan = plans.find(item => item.monitor === target.monitor && item.space === target.space);
+                        if (!plan) targets.push(target);
+                        else if (plan.reset) continue;
+                        else if (!(target.index >= 0)) {
+                            if ([...(plan.apps ?? []), ...(plan.pinned ?? [])].some(appId => normalize(appId) === id)) targets.push(target);
+                        } else if (!plan.slots[target.index] && !taken.get(plan).has(target.index) &&
+                            [plan.apps, plan.pinned, plan.launching].some(apps => normalize(apps?.[target.index]) === id)) {
+                            taken.get(plan).add(target.index); targets.push(target);
+                        } else if (!pending.expired) moving.push([pending, target, plan]);
+                    }
+                }
+                // A launch whose tile was moved follows it to a tile the new
+                // arrangement still opens for its app; otherwise it is cancelled.
+                for (const [pending, target, plan] of moving) {
+                    const index = (plan.opening ?? plan.launching ?? []).findIndex((appId, i) =>
+                        normalize(appId) === id && !plan.slots[i] && !taken.get(plan).has(i));
+                    if (index < 0) continue;
+                    taken.get(plan).add(index); kept.get(pending).push({...target, index});
+                }
+                for (const [pending, targets] of kept) {
+                    if (!targets.length && !pending.expired) this.cancelLaunch(id, pending);
+                    this.setPendingTargets(id, pending, targets);
+                }
+            }
+            this.busy = true;
+            try {
+                for (const [key, group] of this.groups)
+                    if (key.startsWith(`${this.workspaceIndex()}:`))
+                        this.groups.set(key, group.filter(w => !claimed.has(w) || claimed.get(w) === Number(key.split(':')[1])));
+                for (const {monitor, space, slots, reset, releaseWindows = []} of plans) {
+                    for (const [w, r] of this.records) {
+                        if (w.get_monitor() !== monitor || w.get_workspace() !== workspace || !this.windowInSpace(w, space) ||
+                            slots.includes(w) || (!reset && !releaseWindows.includes(w) && !claimed.has(w) && !(r.spaces?.size > 1))) continue;
+                        if (reset && r.floating) continue;
+                        if ((reset || releaseWindows.includes(w)) && !claimed.has(w) && this.windowSpaces(w).size === 1) {
+                            // A local window has no other Space to return to. Untile it
+                            // without closing it or assigning it to another Space.
+                            const state = r.original && this.originalState(w, r);
+                            r.floating = true; r.parked = false; r.restoreParked = false;
+                            if (state) this.restore(w, state);
+                            r.tileRect = null;
+                            continue;
+                        }
+                        r.spaces = new Set(this.windowSpaces(w)); r.spaces.delete(space);
+                        if (r.spaces.size && r.space === space) r.space = [...r.spaces][0];
+                    }
+                }
+                for (const {monitor, space, preset, slots, pinned = [], slotCount, tiles, parkUnused = [], apps, opening, launching, preserveSlots} of plans) {
+                    for (const w of parkUnused) {
+                        if (!this.records.has(w)) continue;
+                        const r = this.records.get(w);
+                        if (r.spaces?.size > 1 || (r.spaces?.size === 1 && !r.spaces.has(space))) {
+                            r.spaces.delete(space); r.space = [...r.spaces][0];
+                            r.restoreParked = false; r.parked = !r.spaces.has(this.activeSpace(monitor));
+                        } else r.restoreParked = true;
+                        if ((r.restoreParked || r.parked) && !w.minimized) w.minimize();
+                    }
+                    for (const w of slots) {
+                        if (!w) continue;
+                        const r = this.records.get(w); r.original ??= this.snapshot(w);
+                        const spaces = w.get_monitor() === monitor && !r.floating ? new Set(this.windowSpaces(w)) : new Set();
+                        spaces.add(space); r.spaces = spaces.size > 1 || r.spaces ? spaces : null;
+                        r.floating = false; r.space = spaces.has(this.activeSpace(monitor)) ? this.activeSpace(monitor) : space;
+                        r.monitor = monitor; r.restoreParked = false;
+                        w.move_to_monitor(monitor);
+                        if (w.get_monitor() !== monitor) {
+                            // A secondary-display window may be workspace-sticky, so
+                            // Mutter can ignore move_to_monitor until its frame moves.
+                            const area = this.area(monitor);
+                            w.move_frame(true, area.x + 12, area.y + 12);
+                        }
+                        r.parked = !this.windowInSpace(w, this.activeSpace(monitor));
+                        if (r.parked) w.minimize(); else w.unminimize();
+                    }
+                    this.groups.set(this.key(monitor, space), slots);
+                    this.profiles[this.profileKey(monitor, space)] = {
+                        preset,
+                        // Tiles that wait for an app keep it by index, so that each
+                        // window of a restored layout reaches its own tile.
+                        apps: apps || preserveSlots || launching?.some(Boolean)
+                            ? slots.map((w, i) => w ? this.appId(w) || null : (apps ?? launching)?.[i] ?? null)
+                            : slots.filter(Boolean).map(w => this.appId(w) || null), pinned,
+                        ...(preserveSlots ? {preserveSlots: true, ...(slots.length ? {slotCount: slots.length} : {})} : {}),
+                        ...(slotCount ? {slotCount} : {}),
+                        ...(preset === 'custom' ? {tiles: tiles.map(t => ({...t})), slotCount: tiles.length} : {}),
+                    };
+                }
+                // Removing a shared assignment must also update its visibility, even
+                // when the Studio plan has no explicit parkUnused list.
                 for (const [w, r] of this.records) {
-                    if (w.get_monitor() !== monitor || w.get_workspace() !== workspace || !this.windowInSpace(w, space) ||
-                        slots.includes(w) || (!reset && !releaseWindows.includes(w) && !claimed.has(w) && !(r.spaces?.size > 1))) continue;
-                    if (reset && r.floating) continue;
-                    if ((reset || releaseWindows.includes(w)) && !claimed.has(w) && this.windowSpaces(w).size === 1) {
-                        // A local window has no other Space to return to. Untile it
-                        // without closing it or assigning it to another Space.
-                        const state = r.original && this.originalState(w, r);
-                        r.floating = true; r.parked = false; r.restoreParked = false;
-                        if (state) this.restore(w, state);
-                        r.tileRect = null;
-                        continue;
-                    }
-                    r.spaces = new Set(this.windowSpaces(w)); r.spaces.delete(space);
-                    if (r.spaces.size && r.space === space) r.space = [...r.spaces][0];
+                    if (w.get_workspace() !== workspace || !r.spaces?.size || r.floating || r.restoreParked) continue;
+                    const parked = !this.windowInSpace(w, this.activeSpace(w.get_monitor()));
+                    if (parked && !w.minimized) w.minimize();
+                    else if (!parked && r.parked) w.unminimize();
+                    r.parked = parked;
                 }
+            } finally { this.busy = false; }
+            this.persistWindowSharing();
+            this.writeProfiles();
+            // Launch before tiling: the arrangement then keeps the tiles that wait.
+            for (const {monitor, space, opening, launching} of plans) {
+                const tiles = opening ?? launching ?? [];
+                if (tiles.some(Boolean)) this.launchLayoutApps(tiles.filter(Boolean), monitor, space, workspace, tiles);
             }
-            for (const {monitor, space, preset, slots, pinned = [], slotCount, tiles, parkUnused = [], apps, opening, launching, preserveSlots} of plans) {
-                for (const w of parkUnused) {
-                    if (!this.records.has(w)) continue;
-                    const r = this.records.get(w);
-                    if (r.spaces?.size > 1 || (r.spaces?.size === 1 && !r.spaces.has(space))) {
-                        r.spaces.delete(space); r.space = [...r.spaces][0];
-                        r.restoreParked = false; r.parked = !r.spaces.has(this.activeSpace(monitor));
-                    } else r.restoreParked = true;
-                    if ((r.restoreParked || r.parked) && !w.minimized) w.minimize();
-                }
-                for (const w of slots) {
-                    if (!w) continue;
-                    const r = this.records.get(w); r.original ??= this.snapshot(w);
-                    const spaces = w.get_monitor() === monitor && !r.floating ? new Set(this.windowSpaces(w)) : new Set();
-                    spaces.add(space); r.spaces = spaces.size > 1 || r.spaces ? spaces : null;
-                    r.floating = false; r.space = spaces.has(this.activeSpace(monitor)) ? this.activeSpace(monitor) : space;
-                    r.monitor = monitor; r.restoreParked = false;
-                    w.move_to_monitor(monitor);
-                    if (w.get_monitor() !== monitor) {
-                        // A secondary-display window may be workspace-sticky, so
-                        // Mutter can ignore move_to_monitor until its frame moves.
-                        const area = this.area(monitor);
-                        w.move_frame(true, area.x + 12, area.y + 12);
-                    }
-                    r.parked = !this.windowInSpace(w, this.activeSpace(monitor));
-                    if (r.parked) w.minimize(); else w.unminimize();
-                }
-                this.groups.set(this.key(monitor, space), slots);
-                this.profiles[this.profileKey(monitor, space)] = {
-                    preset,
-                    // Tiles that wait for an app keep it by index, so that each
-                    // window of a restored layout reaches its own tile.
-                    apps: apps || preserveSlots || launching?.some(Boolean)
-                        ? slots.map((w, i) => w ? this.appId(w) || null : (apps ?? launching)?.[i] ?? null)
-                        : slots.filter(Boolean).map(w => this.appId(w) || null), pinned,
-                    ...(preserveSlots ? {preserveSlots: true, ...(slots.length ? {slotCount: slots.length} : {})} : {}),
-                    ...(slotCount ? {slotCount} : {}),
-                    ...(preset === 'custom' ? {tiles: tiles.map(t => ({...t})), slotCount: tiles.length} : {}),
-                };
-            }
-            // Removing a shared assignment must also update its visibility, even
-            // when the Studio plan has no explicit parkUnused list.
-            for (const [w, r] of this.records) {
-                if (w.get_workspace() !== workspace || !r.spaces?.size || r.floating || r.restoreParked) continue;
-                const parked = !this.windowInSpace(w, this.activeSpace(w.get_monitor()));
-                if (parked && !w.minimized) w.minimize();
-                else if (!parked && r.parked) w.unminimize();
-                r.parked = parked;
-            }
-        } finally { this.busy = false; }
-        this.persistWindowSharing();
-        this.writeProfiles();
-        // Launch before tiling: the arrangement then keeps the tiles that wait.
-        for (const {monitor, space, opening, launching} of plans) {
-            const tiles = opening ?? launching ?? [];
-            if (tiles.some(Boolean)) this.launchLayoutApps(tiles.filter(Boolean), monitor, space, workspace, tiles);
+            this.tile(true, true);
+        } catch (e) {
+            try { this.pushCheckpointIfChanged(before); this.updatePanelStatus(); } catch { /* Keep the first error. */ }
+            throw e;
         }
-        this.tile(true, true);
         this.pushCheckpointIfChanged(before);
         this.updatePanelStatus();
         this.deletedLayouts?.splice(0);

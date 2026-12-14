@@ -18,8 +18,8 @@ function appAliases(id, startupWmClass = null) {
 }
 
 function setAppRule(settings, key, ids, enabled) {
-    const matching = new Set(ids);
-    const values = settings.get_strv(key).filter(id => !matching.has(id));
+    const matching = new Set(ids.map(normalizeAppId));
+    const values = settings.get_strv(key).filter(id => !matching.has(normalizeAppId(id)));
     if (enabled) values.push(ids[0]);
     settings.set_strv(key, values);
 }
@@ -328,17 +328,21 @@ export default class SnapTessPreferences extends ExtensionPreferences {
         const availableGroup = new Adw.PreferencesGroup({title: 'Other applications'});
         applications.add(configuredGroup);
         applications.add(availableGroup);
-        const isConfigured = ids => ids.some(alias =>
-            settings.get_strv('excluded-apps').includes(alias) ||
-            settings.get_strv('scaled-apps').includes(alias)) ||
+        // The runtime matches rules case-insensitively, without .desktop: so does the page.
+        const hasAppRule = (key, ids) => {
+            const matching = new Set(ids.map(normalizeAppId));
+            return settings.get_strv(key).some(id => matching.has(normalizeAppId(id)));
+        };
+        const isConfigured = ids => hasAppRule('excluded-apps', ids) || hasAppRule('scaled-apps', ids) ||
             (appRuleValue(appMap(settings, 'window-action-positions'), ids) ?? 'left') !== 'left' ||
             appRuleValue(appMap(settings, 'window-action-colors'), ids) !== null;
         const selected = new Set([...settings.get_strv('excluded-apps'), ...settings.get_strv('scaled-apps'),
             ...customizedMapIds(settings, 'window-action-positions'), ...customizedMapIds(settings, 'window-action-colors')]);
+        const selectedKeys = new Set([...selected].map(normalizeAppId));
         const appInfos = Gio.AppInfo.get_all().filter(info => {
             const id = info.get_id();
             return id && (info.should_show() ||
-                appAliases(id, info.get_startup_wm_class?.()).some(alias => selected.has(alias)));
+                appAliases(id, info.get_startup_wm_class?.()).some(alias => selectedKeys.has(normalizeAppId(alias))));
         });
         // Rank each application once: the comparator runs n log n times.
         const chosen = new Map(appInfos.map(info =>
@@ -426,7 +430,7 @@ export default class SnapTessPreferences extends ExtensionPreferences {
                 ['scaled-apps', 'Allow scale-to-fit', 'Fit constrained windows; XWayland clicks may be offset'],
             ]) {
                 const toggle = new Adw.SwitchRow({title, subtitle});
-                toggle.active = ids.some(alias => settings.get_strv(key).includes(alias));
+                toggle.active = hasAppRule(key, ids);
                 toggle.connect('notify::active', () => {
                     if (clearing) return;
                     setAppRule(settings, key, ids, toggle.active);
