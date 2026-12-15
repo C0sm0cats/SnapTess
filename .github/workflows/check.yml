@@ -68,6 +68,8 @@ jobs:
         run: ./scripts/test-shell.sh tests/linked-resize-shell.js
       - name: Escape cancels a window move or linked resize
         run: ./scripts/test-shell.sh tests/drag-escape-shell.js
+      - name: Windows refusing their tile float centred and cascaded
+        run: ./scripts/test-shell.sh tests/float-rejection-shell.js
       - name: GNOME Shell 50 two-monitor integration test
         run: SNAPTESS_TWO_MONITORS=1 ./scripts/test-shell.sh
       - uses: actions/upload-artifact@v4

@@ -1527,6 +1527,8 @@ test('a persistently rejected size gets bounded retries then leaves tiling', () 
     assert.equal(h.record.floating, true);
     assert.equal(h.actor.scale_x, 1);
     assert.equal(h.actor.scale_y, 1);
+    // The floating stack checks the size the client took once, then stops.
+    h.advance(1600);
     assert.equal(h.timers.size, 0);
 });
 
@@ -1550,13 +1552,14 @@ test('unmaximize preserves the backing plan across several size/position commits
     }
     h.advance(1600);
     assert.equal(h.record.restorePending, false);
-    assert.equal(h.requests.filter(r => r.type === 'resize').length, 3,
-        'restoration stays position-only, then ordinary containment gets bounded retries');
+    assert.equal(h.requests.filter(r => r.type === 'resize').length, 4,
+        'restoration stays position-only, then ordinary containment gets bounded retries before one centred float');
     assert.equal(h.frame().x, h.slot.x); assert.equal(h.frame().y, h.slot.y);
-    const before = h.requests.length;
+    const resizes = () => h.requests.filter(r => r.type === 'resize').length, before = resizes();
     for (let i = 0; i < 10; i++) { h.commit({width: 800 + i, height: 550 + i}); h.advance(200); }
-    h.advance(1000);
-    assert.equal(h.requests.length, before, 'a floating client never creates a resize feedback loop');
+    h.advance(1600);
+    assert.ok(resizes() <= before + 1,
+        'a floating client never creates a resize feedback loop: one stack correction at most');
     assert.equal(h.record.floating, true);
     assert.equal(h.timers.size, 0);
 });
@@ -1730,7 +1733,9 @@ test('an unlisted client rejecting its tile floats without compositor scaling', 
     assert.equal(h.actor.scale_x, 1);
     assert.equal(h.actor.translation_x, 0);
     assert.equal(h.actor.translation_y, 0);
-    assert.deepEqual(h.requests.at(-1), {type: 'resize', ...h.slot});
+    // Centred like Float, at the stack size, not sent back to its original geometry,
+    // which may be an old tile.
+    assert.deepEqual(h.requests.at(-1), {type: 'resize', x: 160, y: 120, width: 480, height: 360});
     assert.equal(reflows, 1);
 });
 
@@ -3836,17 +3841,133 @@ test('a New layout can save the app identity selected from an open window', () =
     assert.equal(app.saveNewLayout('Unknown identity', 'full', ['NotAnOpenApp'], [null]), false);
 });
 
-test('a window made floating keeps its size, centred on its display, never maximized', () => {
+test('a window made floating takes the stack size, centred on its display, never maximized', () => {
     const h = harness(), app = h.app;
     let unmaximized = 0;
     h.w.unmaximize = () => { unmaximized++; h.w.flags = 0; };
     app.resetWindowScale = () => {};
-    app.placeFloating(h.w, {x: 1500, y: 900, width: 500, height: 300, monitor: 1, maximized: 0});
-    assert.deepEqual(h.requests.at(-1), {type: 'resize', x: 150, y: 150, width: 500, height: 300});
+    h.record.floating = true;
+    // Alone in its stack: 60 % of the work area, centred, whatever its earlier size.
+    app.placeFloating(h.w);
+    assert.deepEqual(h.requests.at(-1), {type: 'resize', x: 160, y: 120, width: 480, height: 360});
     h.w.flags = 3;
-    app.placeFloating(h.w, {x: 0, y: 0, width: 800, height: 600, monitor: 0, maximized: 3});
+    app.placeFloating(h.w);
     assert.equal(unmaximized, 1);
-    assert.deepEqual(h.requests.at(-1), {type: 'resize', x: 40, y: 30, width: 720, height: 540});
+    assert.deepEqual(h.requests.at(-1), {type: 'resize', x: 160, y: 120, width: 480, height: 360});
+});
+
+test('a floating window of a secondary display, shown on every workspace, is still placed', () => {
+    const h = harness(), app = h.app;
+    app.resetWindowScale = () => {};
+    // GNOME shows every workspace on secondary displays: such windows are stacked there.
+    h.shellMain.layoutManager.primaryIndex = 1;
+    h.w.is_on_all_workspaces = () => true;
+    h.record.floating = true;
+    app.placeFloating(h.w);
+    assert.deepEqual(h.requests.at(-1), {type: 'resize', x: 160, y: 120, width: 480, height: 360});
+    // On the primary display, a window shown on every workspace is not stacked,
+    // but still centred alone at the stack size.
+    h.shellMain.layoutManager.primaryIndex = 0;
+    h.requests.length = 0;
+    app.placeFloating(h.w);
+    assert.deepEqual(h.requests.at(-1), {type: 'resize', x: 160, y: 120, width: 480, height: 360});
+    assert.equal(app.floatingStackSignatures.size, 0);
+});
+
+test('floating stacks skip "Always floating" apps and hidden Spaces, and stop with tiling', () => {
+    const h = harness(), app = h.app;
+    app.resetWindowScale = () => {};
+    h.record.floating = true;
+    h.record.parked = true;
+    app.placeFloating(h.w);
+    assert.equal(h.requests.length, 0, 'a window of a hidden Space holds no step');
+    h.record.parked = false;
+    app.settings.get_strv = key => key === 'excluded-apps' ? ['test.desktop'] : [];
+    app.syncFloatingStacks(true);
+    assert.equal(h.record.stackOrder, null, 'an Always floating app leaves its stack');
+    app.settings.get_strv = () => [];
+    app.placeFloating(h.w);
+    assert.ok(app.floatingStackCheck, 'the size check waits');
+    let checked = false;
+    app.syncFloatingStacks = () => { checked = true; };
+    app.running = false;
+    h.advance(800);
+    assert.equal(checked, false, 'a size check after tiling stopped moves nothing');
+});
+
+test('a click on a title bar keeps a floating window in its stack', () => {
+    const h = harness(), app = h.app;
+    app.resetWindowScale = () => {};
+    h.record.floating = true;
+    app.placeFloating(h.w);
+    h.commit(h.requests.at(-1));
+    const order = h.record.stackOrder, before = h.requests.length;
+    let synced = 0;
+    const sync = app.syncFloatingStacks.bind(app);
+    app.syncFloatingStacks = (...args) => { synced++; return sync(...args); };
+    // GNOME starts a move grab on a plain click, and a keyboard one from the menu.
+    for (const op of [1, 2]) {
+        h.grab(true); app.grabBegin(h.w, op);
+        h.grab(false); app.grabEnd();
+    }
+    assert.equal(h.record.stackOrder, order, 'the window keeps its step');
+    assert.equal(synced, 0, 'no stack is placed again');
+    assert.equal(h.requests.length, before);
+    assert.equal(app.stackGrab, null);
+    // A grab end that follows no grab changes nothing either.
+    app.grabEnd();
+    assert.equal(h.record.stackOrder, order);
+});
+
+test('a floating window moved or resized by hand leaves its stack', () => {
+    for (const change of [{x: 260, y: 180}, {width: 400}]) {
+        const h = harness(), app = h.app;
+        app.resetWindowScale = () => {};
+        h.record.floating = true;
+        app.placeFloating(h.w);
+        h.commit(h.requests.at(-1));
+        let synced = 0;
+        const sync = app.syncFloatingStacks.bind(app);
+        app.syncFloatingStacks = (...args) => { synced++; return sync(...args); };
+        const before = h.requests.length;
+        h.grab(true); app.grabBegin(h.w, 1);
+        h.commit(change);
+        // A second grab beginning before the first one ended settles the first.
+        if (change.width) app.grabBegin(h.w, 1);
+        else { h.grab(false); app.grabEnd(); }
+        assert.equal(h.record.stackOrder, null, 'the window leaves the stack');
+        assert.equal(synced, 1, 'the rest of the stack closes up');
+        assert.equal(h.requests.length, before, 'SnapTess no longer places it');
+        assert.equal(app.stackGrab, null);
+    }
+});
+
+test('the floating window the user holds is never moved or measured by its stack', () => {
+    const h = harness(), app = h.app;
+    app.resetWindowScale = () => {};
+    h.record.floating = true;
+    app.placeFloating(h.w);
+    h.commit(h.requests.at(-1));
+    const before = h.requests.length, rect = {...h.record.floatTarget};
+    h.grab(true); app.grabBegin(h.w, 1);
+    // The stack is placed again while the window is held: no request for it.
+    app.syncFloatingStacks(true);
+    assert.equal(h.requests.length, before, 'no request for the held window');
+    // A resize by hand within the size check is not taken for a minimum.
+    h.commit({width: rect.width + 200, height: rect.height + 100});
+    h.advance(800);
+    assert.equal(h.record.stackLearned, null, 'the held window is not measured');
+    // Released where it was after a click: it takes its step then.
+    h.commit(rect);
+    h.grab(false); app.grabEnd();
+    assert.equal(h.record.stackOrder != null, true, 'a click keeps it in the stack');
+    // A request still in flight when the click began lands on its step: not a move by hand.
+    const step = {...h.record.floatTarget};
+    h.commit({x: step.x + 300, y: step.y + 200});
+    h.grab(true); app.grabBegin(h.w, 1);
+    h.commit(step);
+    h.grab(false); app.grabEnd();
+    assert.equal(h.record.stackOrder != null, true, 'landing on its step keeps it in the stack');
 });
 
 // A layout-launched app that restores its own maximized/fullscreen state.

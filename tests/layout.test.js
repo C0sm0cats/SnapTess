@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {layout, autoLayout, capacity, fitMinimumSize, frameScalePivot, nearestSlot, directionalFocusSlot, reconcileSlots,
+import {layout, autoLayout, capacity, fitMinimumSize, floatingStack, frameScalePivot, nearestSlot, directionalFocusSlot, reconcileSlots,
     activePinnedSlots, reserveAppSlots, edgeNeighbors, swapNeighbor, PRESETS, sortedSavedLayouts, fitCustomSlots,
     resizeDivider, advanceLinkedResize, resizedLayout, resizeOffsets} from '../lib/layout.js';
 
@@ -550,3 +550,32 @@ test('a window beyond custom tiles takes a free unpinned tile, never a pinned on
     assert.deepEqual(fitCustomSlots([a, null, b, c, d], 3, [null, null, 'b']), [a, c, b, d]);
     assert.deepEqual(fitCustomSlots([a, null, b, c, null, d], 3, [null, 'x', 'b']), [a, null, b, c, d]);
 });
+test('floating windows form one centred staircase of one shared size', () => {
+    const area = {x: 0, y: 0, width: 1000, height: 600};
+    assert.deepEqual(floatingStack(area, 0), []);
+    // Alone: 60 % of the area, centred.
+    assert.deepEqual(floatingStack(area, 1), [{x: 200, y: 120, width: 600, height: 360}]);
+    // Three: same size, 40 px steps, the whole staircase centred.
+    assert.deepEqual(floatingStack(area, 3), [
+        {x: 160, y: 80, width: 600, height: 360}, {x: 200, y: 120, width: 600, height: 360},
+        {x: 240, y: 160, width: 600, height: 360}]);
+    // A larger minimum sets the size of the whole stack.
+    assert.deepEqual(floatingStack(area, 2, {width: 800, height: 500}).map(r => [r.width, r.height]),
+        [[800, 500], [800, 500]]);
+    // Too many to fit: the size shrinks first, then the steps tighten; nothing leaves the area.
+    for (const count of [5, 12, 40]) {
+        const rects = floatingStack(area, count, {width: 300, height: 200});
+        assert.equal(new Set(rects.map(r => `${r.width}x${r.height}`)).size, 1);
+        assert.ok(rects.every(r => r.x >= 0 && r.y >= 0 && r.x + r.width <= 1000 && r.y + r.height <= 600), `${count}`);
+        assert.ok(rects[0].width >= 400 && rects[0].height >= 240, 'never below 40 % of the area');
+        for (let i = 1; i < count; i++) assert.ok(rects[i].x >= rects[i - 1].x && rects[i].y >= rects[i - 1].y);
+    }
+    assert.deepEqual(floatingStack(area, 5)[1], {x: 160, y: 80, width: 600, height: 360});
+    // A minimum as large as the area: windows stack exactly, still inside it.
+    assert.deepEqual(floatingStack(area, 2, {width: 1000, height: 600}),
+        [{x: 0, y: 0, width: 1000, height: 600}, {x: 0, y: 0, width: 1000, height: 600}]);
+    // The area offset is kept.
+    assert.deepEqual(floatingStack({x: 2560, y: 32, width: 1000, height: 600}, 1),
+        [{x: 2760, y: 152, width: 600, height: 360}]);
+});
+

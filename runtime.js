@@ -12,7 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {layout, autoLayout, PRESETS, capacity, fitMinimumSize, largerSize, frameScalePivot, nearestSlot, directionalFocusSlot, reconcileSlots,
-    activePinnedSlots, reserveAppSlots, edgeNeighbors, swapNeighbor, advanceLinkedResize, resizedLayout, resizeOffsets, validCustomTiles, fitCustomSlots} from './lib/layout.js';
+    activePinnedSlots, reserveAppSlots, edgeNeighbors, swapNeighbor, advanceLinkedResize, resizedLayout, resizeOffsets, validCustomTiles, fitCustomSlots, floatingStack} from './lib/layout.js';
 import {validSavedLayout} from './lib/archive.js';
 import {Studio} from './lib/studio.js';
 import {LayoutSwitcher} from './lib/layout-switcher.js';
@@ -1558,7 +1558,7 @@ export default class SnapTess extends Extension {
             groups: new Map([...this.groups].map(([k, g]) => [k, [...g]])),
             records: new Map([...this.records].map(([w, r]) => [w, {floating: r.floating, space: r.space,
                 spaces: r.spaces ? new Set(r.spaces) : null,
-                parked: r.parked, restoreParked: r.restoreParked}])),
+                parked: r.parked, restoreParked: r.restoreParked, stackOrder: r.stackOrder ?? null}])),
             spaces: new Map([...this.spaces].map(([w, m]) => [w, new Map(m)])),
             pending: copyPendingLaunches(this.pendingLayoutApps),
             cancelled: (this.cancelledLaunches ?? []).map(launch => ({...launch})),
@@ -1631,6 +1631,9 @@ export default class SnapTess extends Extension {
             // existing window for a restored pending destination without launching again.
             for (const w of this.records.keys()) if (this.pendingLayoutApps.size) this.claimLayoutWindow(w);
         } finally { this.busy = false; }
+        // The restored geometry is the stacks' as they were: place them from it again.
+        this.floatingStackSignatures?.clear();
+        this.syncFloatingStacks(true);
         this.updateBorder();
         this.updatePinnedPlaceholders();
         this.updateMenuSensitivity();
@@ -1659,6 +1662,8 @@ export default class SnapTess extends Extension {
             this.resumeWindowActions();
         } else {
             this.cancel(this.pending); this.pending = 0;
+            this.cancel(this.floatingStackCheck); this.floatingStackCheck = 0;
+            this.stackGrab = null;
             this.exitSwap(false); this.drag = null; this.resizeGrab = null;
             this.cancelLinkedResizeFrame();
             this.hideGuides(); this.clearPinnedPlaceholders();
@@ -1776,6 +1781,7 @@ export default class SnapTess extends Extension {
             }
         } finally { this.busy = false; }
         this.rememberTiles();
+        this.syncFloatingStacks();
         this.updateBorder();
         this.updatePinnedPlaceholders();
         this.publishPreviewState();
@@ -1787,6 +1793,7 @@ export default class SnapTess extends Extension {
     // a monitor change. An autohide dock reserves no space and moves nothing.
     workareasChanged() {
         if (this.pinnedPlaceholders?.size) this.updatePinnedPlaceholders();
+        if (this.running) this.syncFloatingStacks();
         if (!this.running || this.locked || !this.tiledAreas?.size) return;
         const moved = [...this.tiledAreas].some(([monitor, tiled]) => {
             if (monitor >= Main.layoutManager.monitors.length) return false;
@@ -2246,14 +2253,13 @@ export default class SnapTess extends Extension {
                 this.place(w, target, false, true, false);
                 return;
             }
-            // An ordinary unlisted client rejected its tile.
+            // An ordinary unlisted client rejected its tile. Centre it, as Float
+            // does: its original geometry may be the tile it held before this
+            // layout, where it would look tiled and cover its neighbors.
             record.floating = true;
-            this.resetWindowScale(w, true);
-            if (record.original) {
-                this.busy = true;
-                try { this.restore(w, {...record.original, minimized: false}); }
-                finally { this.busy = false; }
-            }
+            this.busy = true;
+            try { this.placeFloating(w); }
+            finally { this.busy = false; }
             this.schedule(true);
             return;
         }
@@ -3096,7 +3102,7 @@ export default class SnapTess extends Extension {
         this.checkpoint(); record.floating = !record.floating;
         if (record.floating) {
             this.busy = true;
-            try { this.placeFloating(w, record.original); } finally { this.busy = false; }
+            try { this.placeFloating(w); } finally { this.busy = false; }
         }
         this.tile(true);
         this.validateTransformsAfterGrab();
@@ -3104,17 +3110,104 @@ export default class SnapTess extends Extension {
         if (global.display.focus_window === w) this.showWindowActionHandle();
     }
 
-    // Its size from before tiling, centred on its current display: at most 90 %
-    // of the work area and never maximized, so it never covers every tile.
-    placeFloating(w, original) {
-        if (w.fullscreen) return;
+    // A window going floating joins the stack of its display and workspace;
+    // floatingStack() then places the whole stack, so none hides another.
+    placeFloating(w) {
+        const record = this.records.get(w);
+        if (!record || w.fullscreen) return;
         this.resetWindowScale(w, true);
         if (w.get_maximize_flags()) w.unmaximize();
-        const frame = w.get_frame_rect(), area = this.area(w.get_monitor());
-        const width = Math.min(original?.width ?? frame.width, Math.round(area.width * 0.9));
-        const height = Math.min(original?.height ?? frame.height, Math.round(area.height * 0.9));
-        this.requestWindowGeometry(w, 'floating-centered', {width, height,
-            x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2)});
+        record.stackOrder = this.floatSequence = (this.floatSequence ?? 0) + 1;
+        record.stackLearned = null; record.stackChecked = false;
+        this.syncFloatingStacks(true);
+        // Shown on every workspace of the primary display, it belongs to no
+        // stack: centred alone, at the stack size.
+        if (w.is_on_all_workspaces?.() && w.get_monitor() === Main.layoutManager.primaryIndex) {
+            const area = this.area(w.get_monitor());
+            this.requestWindowGeometry(w, 'floating-centered', floatingStack(area, 1, this.minimumSize(w))[0]);
+        }
+    }
+
+    floatingStackKey(w) {
+        return `${w.get_monitor()}:${w.get_workspace()?.index?.() ?? -1}`;
+    }
+
+    // The windows of each stack: floating windows SnapTess placed and the user
+    // has not moved or resized since. A maximized or fullscreen one steps out
+    // while it is; a minimized one keeps its step. A stack is placed again only
+    // when its members or its work area change.
+    syncFloatingStacks(force = false) {
+        const stacks = new Map();
+        for (const [w, record] of this.records) {
+            // An "Always floating" app is the user's to place.
+            if (!record.floating || this.matchesAppRule(w, 'excluded-apps')) { record.stackOrder = null; continue; }
+            // A window of a hidden Space, maximized or fullscreen keeps its step
+            // without holding it; one shown on every workspace of the primary
+            // display is not stacked. (Secondary displays show every workspace.)
+            if (record.stackOrder == null || w.fullscreen || w.get_maximize_flags() ||
+                record.parked || record.restoreParked ||
+                (w.is_on_all_workspaces?.() && w.get_monitor() === Main.layoutManager.primaryIndex)) continue;
+            const key = this.floatingStackKey(w);
+            if (!stacks.has(key)) stacks.set(key, []);
+            stacks.get(key).push(w);
+        }
+        this.floatingStackSignatures ??= new Map();
+        for (const key of [...this.floatingStackSignatures.keys()])
+            if (!stacks.has(key)) this.floatingStackSignatures.delete(key);
+        let placed = false;
+        for (const [key, members] of stacks) {
+            members.sort((a, b) => this.records.get(a).stackOrder - this.records.get(b).stackOrder);
+            const area = this.area(members[0].get_monitor());
+            const signature = JSON.stringify([members.map(w => this.records.get(w).stackOrder),
+                [area.x, area.y, area.width, area.height]]);
+            if (!force && this.floatingStackSignatures.get(key) === signature) continue;
+            this.floatingStackSignatures.set(key, signature);
+            this.layoutFloatingStack(members, area);
+            placed = true;
+        }
+        if (placed) this.scheduleFloatingStackCheck();
+    }
+
+    // A client that stays larger than asked has a higher minimum than it
+    // reports: take its real size as its minimum and place the stacks once more.
+    scheduleFloatingStackCheck() {
+        this.cancel(this.floatingStackCheck);
+        this.floatingStackCheck = this.later(700, () => {
+            this.floatingStackCheck = 0;
+            if (!this.running) return;
+            let learned = false;
+            for (const [w, record] of this.records) {
+                if (!record.floating || record.stackOrder == null || record.stackChecked || !record.floatTarget ||
+                    w.minimized || this.isSpecialWindow(w) || record.parked || record.restoreParked ||
+                    this.stackGrab?.window === w) continue;
+                const frame = w.get_frame_rect(), target = record.floatTarget;
+                if (frame.width > target.width + 1 || frame.height > target.height + 1) {
+                    record.stackChecked = true;
+                    record.stackLearned = {width: frame.width, height: frame.height};
+                    learned = true;
+                }
+            }
+            if (learned) this.syncFloatingStacks(true);
+        });
+    }
+
+    layoutFloatingStack(members, area) {
+        const minimum = members.reduce((size, w) => largerSize(size,
+            largerSize(this.minimumSize(w), this.records.get(w).stackLearned)), {width: 0, height: 0});
+        const rects = floatingStack(area, members.length, minimum);
+        const busy = this.busy;
+        this.busy = true;
+        try {
+            members.forEach((w, i) => {
+                const record = this.records.get(w), rect = rects[i], frame = w.get_frame_rect();
+                record.floatTarget = {...rect};
+                // The window the user holds is not moved under the pointer; it
+                // takes its step on release if it stays in the stack.
+                if (this.stackGrab?.window === w) { this.stackGrab.deferred = true; return; }
+                if (['x', 'y', 'width', 'height'].some(k => Math.abs(frame[k] - rect[k]) > 1))
+                    this.requestWindowGeometry(w, 'floating-stack', rect);
+            });
+        } finally { this.busy = busy; }
     }
 
     toggleSwap() {
@@ -3527,6 +3620,14 @@ export default class SnapTess extends Extension {
 
     grabBegin(w, op) {
         if (!this.eligible(w)) return;
+        // A click on a title bar is a grab too: only the frame at the end of
+        // the grab tells whether the window was moved or resized by hand.
+        this.endStackGrab();
+        const grabbed = this.records.get(w);
+        if (grabbed?.floating && grabbed.stackOrder != null) {
+            const {x, y, width, height} = w.get_frame_rect();
+            this.stackGrab = {window: w, frame: {x, y, width, height}};
+        }
         if (this.beginLinkedResize(w, op)) return;
         if (!this.running || !this.records.has(w) || this.records.get(w).floating ||
             this.matchesAppRule(w, 'excluded-apps') ||
@@ -3625,7 +3726,29 @@ export default class SnapTess extends Extension {
         };
         tick();
     }
+    // Moved or resized by hand, a floating window leaves its stack and the
+    // rest closes up; grabbed and released where it was, it keeps its step.
+    endStackGrab() {
+        const grab = this.stackGrab;
+        this.stackGrab = null;
+        const record = grab && this.records.get(grab.window);
+        if (!record?.floating || record.stackOrder == null) return;
+        const frame = grab.window.get_frame_rect();
+        const at = rect => rect && !['x', 'y', 'width', 'height'].some(k => Math.abs(frame[k] - rect[k]) > 1);
+        // Where it was, or the step a request still in flight sent it to: not the user's move.
+        if (at(grab.frame) || at(record.floatTarget)) {
+            if (!this.running) return;
+            if (grab.deferred) this.syncFloatingStacks(true);
+            // The size check skipped it while it was held: check it now.
+            else if (!record.stackChecked) this.scheduleFloatingStackCheck();
+            return;
+        }
+        record.stackOrder = null;
+        if (this.running) this.syncFloatingStacks();
+    }
+
     grabEnd() {
+        this.endStackGrab();
         if (this.resizeGrab) { this.endLinkedResize(); return; }
         if (!this.drag) return;
         this.cancel(this.dragTimer); this.dragTimer = 0;
