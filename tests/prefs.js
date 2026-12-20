@@ -146,8 +146,8 @@ if (previews[0].get_content_width() !== 220 || previews[0].get_content_height() 
     throw new Error('Focus layout preview has no usable geometry');
 const previewRow = rows.find(row => row.title === 'Current space preview');
 if (!previewRow) throw new Error('Current space preview row is missing');
-if (!rows.some(row => row.title === 'Export layouts and profiles') ||
-    !rows.some(row => row.title === 'Import layouts and profiles'))
+if (!rows.some(row => row.title === 'Export layouts') ||
+    !rows.some(row => row.title === 'Import layouts'))
     throw new Error('Layout archive actions are missing from preferences');
 {
     // Export then import through the real buttons, with the file dialogs
@@ -173,29 +173,59 @@ if (!rows.some(row => row.title === 'Export layouts and profiles') ||
     const archiveToasts = [];
     const addToast = window.add_toast;
     window.add_toast = toast => archiveToasts.push(toast.title);
+    // The confirmation answers with the next queued response.
+    const alert = Adw.AlertDialog.prototype, originalPresent = alert.present;
+    const responses = [], alerts = [];
+    alert.present = function () { alerts.push(this.body); this.emit('response', responses.shift() ?? 'cancel'); };
     const layout = {id: 'archive-test', name: 'Archive test', preset: 'split', slotCount: 2,
         pinned: [null, null], apps: ['org.example.Editor.desktop', null]};
-    const profile = {preset: 'master', apps: ['org.example.Browser.desktop', null], slotCount: 2};
-    const profileKey = '0:archive-test-display:1';
+    const other = {id: 'archive-other', name: 'Other', preset: 'auto', slotCount: 3, pinned: []};
+    const profiles = JSON.stringify({'0:archive-test-display:1': {preset: 'master', apps: [], slotCount: 2}});
+    const expectToasts = expected => {
+        if (archiveToasts.join('|') !== expected.join('|'))
+            throw new Error(`Archive actions reported ${archiveToasts.join('; ')} instead of ${expected.join('; ')}`);
+        archiveToasts.length = 0;
+    };
     try {
+        settings.set_string('saved-layouts', '[]');
+        archiveButton('Export…').emit('clicked');
+        expectToasts(['There is no named layout to export. Save one in Layout Studio first.']);
+        if (archiveFile.query_exists(null)) throw new Error('Export wrote a file without layouts');
         settings.set_string('saved-layouts', JSON.stringify([layout]));
-        settings.set_string('profiles', JSON.stringify({[profileKey]: profile}));
+        settings.set_string('profiles', profiles);
         archiveButton('Export…').emit('clicked');
         const [, exported] = archiveFile.load_contents(null);
         const archive = JSON.parse(new TextDecoder().decode(exported));
-        if (JSON.stringify(archive.layouts) !== JSON.stringify([layout]) ||
-            JSON.stringify(archive.profiles) !== JSON.stringify({[profileKey]: profile}))
-            throw new Error(`Export did not write every saved layout and profile (${archiveToasts.join('; ')})`);
-        settings.set_string('saved-layouts', '[]');
-        settings.set_string('profiles', '{}');
+        if (JSON.stringify(archive.layouts) !== JSON.stringify([layout]) || 'profiles' in archive)
+            throw new Error('Export did not write exactly the saved layouts');
+        expectToasts(['Exported 1 layout']);
         archiveButton('Import…').emit('clicked');
-        if (settings.get_string('saved-layouts') !== JSON.stringify([layout]) ||
-            settings.get_string('profiles') !== JSON.stringify({[profileKey]: profile}))
-            throw new Error(`Import did not store the archive layouts and profiles (${archiveToasts.join('; ')})`);
-        if (archiveToasts.join('|') !== 'Exported 1 layouts and 1 profiles|Imported 1 layouts and 1 profiles')
-            throw new Error(`Archive actions reported ${archiveToasts.join('; ')}`);
+        expectToasts(['Nothing to import: your layouts already match this file']);
+        settings.set_string('saved-layouts', '[]');
+        archiveButton('Import…').emit('clicked');
+        if (settings.get_string('saved-layouts') !== JSON.stringify([layout]) || alerts.length)
+            throw new Error('Import into an empty list did not store the file without confirmation');
+        expectToasts(['Imported 1 layout']);
+        settings.set_string('saved-layouts', JSON.stringify([{...layout, apps: [null, null]}, other]));
+        archiveButton('Import…').emit('clicked');
+        if (settings.get_string('saved-layouts') === JSON.stringify([layout]) ||
+            alerts[0] !== 'Your 2 layouts will be replaced with the layout from this file.\n\nDeleted: “Other”\n\n' +
+            'Changed: “Archive test”\n\nThis cannot be undone. Export your layouts first if you want to keep them.')
+            throw new Error(`Cancel did not keep the layouts or the confirmation was wrong (${alerts[0]})`);
+        expectToasts([]);
+        responses.push('replace');
+        archiveButton('Import…').emit('clicked');
+        if (settings.get_string('saved-layouts') !== JSON.stringify([layout]))
+            throw new Error('Replace did not store the file layouts');
+        expectToasts(['Imported 1 layout']);
+        if (settings.get_string('profiles') !== profiles) throw new Error('Import changed the profiles');
+        archiveFile.replace_contents(new TextEncoder().encode('{'), null, false, Gio.FileCreateFlags.NONE, null);
+        archiveButton('Import…').emit('clicked');
+        expectToasts(['Import failed, nothing was changed. The file is not valid JSON.']);
+        if (settings.get_string('saved-layouts') !== JSON.stringify([layout])) throw new Error('A failed import changed the layouts');
     } finally {
         Object.assign(dialog, originalDialog);
+        alert.present = originalPresent;
         window.add_toast = addToast;
         settings.reset('saved-layouts'); settings.reset('profiles');
         if (archiveFile.query_exists(null)) archiveFile.delete(null);

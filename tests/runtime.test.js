@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as appearance from '../lib/appearance.js';
-import {makeArchive, validSavedLayout} from '../lib/archive.js';
+import {validSavedLayout} from '../lib/archive.js';
 import * as geometry from '../lib/layout.js';
 import {radiusStyle, radiusFromPixels, plausibleWindowRadius} from '../lib/window-radius.js';
 import * as windowActions from '../lib/window-actions.js';
@@ -252,7 +252,8 @@ test('resize grab moves its neighbor and persists only the active space', () => 
     assert.equal(app.profiles['profile-0'].apps.length, 2);
 });
 
-// Preferences (Import…) writes these keys from its own process while Shell runs.
+// Preferences (Import…) writes saved-layouts from its own process while Shell runs;
+// profiles can also change from outside, through dconf or a settings reset.
 function preferencesStore(app) {
     const store = {profiles: '{}', 'saved-layouts': '[]'};
     app.settings.get_string = key => store[key] ?? '';
@@ -260,7 +261,7 @@ function preferencesStore(app) {
     return {store, write(key, value) { store[key] = value; app.settingsChanged(key); }};
 }
 
-test('layouts and profiles written by Preferences reach the running runtime', () => {
+test('layouts and profiles written from outside reach the running runtime', () => {
     const {app} = harness(), prefs = preferencesStore(app);
     app.schedule = () => {};
     app.loadSavedLayouts(); app.loadProfiles();
@@ -271,7 +272,19 @@ test('layouts and profiles written by Preferences reach the running runtime', ()
     assert.equal(app.profiles['0:HDMI-A-1:1']?.preset, 'split');
 });
 
-test('a profile write by the runtime retiles; an import written by Preferences does not', () => {
+test('an import replacing every layout reloads them without rearranging or touching profiles', () => {
+    const {app} = harness(), prefs = preferencesStore(app), scheduled = [];
+    app.schedule = compact => scheduled.push(compact);
+    app.loadSavedLayouts(); app.loadProfiles();
+    prefs.write('saved-layouts', JSON.stringify([{id: 'old', name: 'Old', preset: 'split', slotCount: 2, pinned: [null, null]}]));
+    const profiles = prefs.store.profiles;
+    prefs.write('saved-layouts', JSON.stringify([{id: 'new', name: 'New', preset: 'auto', slotCount: 4, pinned: []}]));
+    assert.deepEqual(Array.from(app.savedLayouts, layout => layout.id), ['new']);
+    assert.equal(prefs.store.profiles, profiles);
+    assert.deepEqual(scheduled, []);
+});
+
+test('a profile write by the runtime retiles; an outside write does not', () => {
     const {app} = harness(), prefs = preferencesStore(app), scheduled = [];
     app.schedule = compact => scheduled.push(compact);
     app.updateMenuSensitivity = () => {};
@@ -284,10 +297,10 @@ test('a profile write by the runtime retiles; an import written by Preferences d
             tiles: [{x: 0, y: 0, width: 0.5, height: 1}, {x: 0.5, y: 0, width: 0.5, height: 1}]}};
     prefs.write('profiles', JSON.stringify(imported));
     assert.equal(app.profiles['0:HDMI-A-1:1']?.preset, 'custom');
-    assert.deepEqual(scheduled, [true], 'Import does not rearrange the desktop');
+    assert.deepEqual(scheduled, [true], 'an outside write does not rearrange the desktop');
 });
 
-test('profiles imported by Preferences survive Undo and Redo', () => {
+test('profiles written from outside survive Undo and Redo', () => {
     const {app, w} = harness(), prefs = preferencesStore(app);
     app.schedule = () => {};
     app.running = true; app.history = []; app.redoHistory = [];
@@ -303,8 +316,8 @@ test('profiles imported by Preferences survive Undo and Redo', () => {
     prefs.write('profiles', JSON.stringify({...JSON.parse(prefs.store.profiles),
         '0:HDMI-A-1:1': {preset: 'split', apps: ['a.desktop', 'b.desktop'], pinned: []}}));
     app.undo(); app.redo(); app.undo();
-    assert.ok(JSON.parse(prefs.store.profiles)['0:HDMI-A-1:1'], 'the imported profile stays saved');
-    assert.ok(app.profiles['0:HDMI-A-1:1'], 'the imported profile stays loaded');
+    assert.ok(JSON.parse(prefs.store.profiles)['0:HDMI-A-1:1'], 'the outside profile stays saved');
+    assert.ok(app.profiles['0:HDMI-A-1:1'], 'the outside profile stays loaded');
     assert.equal(app.profiles['0:DP-1:0'].preset, 'split');
 });
 
@@ -951,7 +964,6 @@ test('a profile arranged from many or unidentified windows remains exportable', 
         {monitor: 0, space: 1, preset: 'split', windows: unnamed, pinned: []}], {monitor: 0, space: 0});
     assert.equal(app.profiles['0:DP-1:0'].apps.length, 31);
     assert.deepEqual(app.profiles['0:DP-1:1'].apps, [null, 'editor.desktop']);
-    assert.doesNotThrow(() => makeArchive([], app.profiles));
 });
 
 test('a custom space with more windows than tiles can be applied and saved', () => {
@@ -977,7 +989,6 @@ test('a custom space with more windows than tiles can be applied and saved', () 
     assert.equal(app.history.length, 1);
     assert.deepEqual(app.groups.get('0:0:0'), order);
     assert.equal(app.profiles['0:DP-1:0'].preset, 'custom');
-    assert.doesNotThrow(() => makeArchive([], app.profiles));
     assert.equal(app.applyProfiles([{monitor: 0, space: 0, preset: 'custom', windows: order,
         pinned: [], tiles: [{x: 0, y: 0, width: .5, height: 1}]}]), false, 'invalid tiles are still refused');
 

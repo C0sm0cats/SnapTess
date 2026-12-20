@@ -1,160 +1,101 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeArchive, mergeArchive, parseArchive, validSavedLayout} from '../lib/archive.js';
+import {makeArchive, parseArchive, replaceArchive, validSavedLayout} from '../lib/archive.js';
 
 const layout = {id: 'pair', name: 'Pair', preset: 'split', slotCount: 2,
     apps: ['editor.desktop', 'browser.desktop'], pinned: [null, 'browser.desktop']};
-const profile = {preset: 'split', apps: ['editor.desktop', 'browser.desktop'], pinned: [null, null], slotCount: 2};
+const tiles = [{x: 0, y: 0, width: .6, height: 1}, {x: .6, y: 0, width: .4, height: 1}];
+const custom = {id: 'joplin', name: 'Joplin', preset: 'custom', slotCount: 2, tiles, pinned: [null, null]};
+const legacy = (layouts, profiles) => JSON.stringify({format: 'snaptess-layouts', version: 1, layouts, profiles});
+const unused = () => assert.fail('no new id expected');
 
-test('archive round trip preserves layouts and per-space profiles', () => {
-    const text = makeArchive([layout], {'0:HDMI-A-1:0': profile});
-    const parsed = parseArchive(text);
-    assert.deepEqual(parsed.layouts, [layout]);
-    assert.deepEqual(parsed.profiles, {'0:HDMI-A-1:0': profile});
+test('an export holds every valid named layout and no profiles', () => {
+    const text = makeArchive([layout, custom, {...layout, id: 'bad', name: 'Bad', slotCount: 3}]);
+    const archive = JSON.parse(text);
+    assert.deepEqual(Object.keys(archive), ['format', 'version', 'layouts']);
+    assert.deepEqual(archive.layouts, [layout, custom], 'an invalid local layout is left out');
+    assert.deepEqual(parseArchive(text).layouts, [layout, custom]);
+    assert.equal(JSON.parse(makeArchive([])).layouts.length, 0);
+    assert.equal(JSON.parse(makeArchive('broken')).layouts.length, 0);
 });
 
-test('legacy layouts and profiles without optional fields remain exportable', () => {
-    const legacyLayout = {...layout};
-    delete legacyLayout.apps;
-    const legacyProfile = {preset: 'master', apps: ['editor.desktop', 'browser.desktop']};
-    const text = makeArchive([legacyLayout], {'0:DP-1:2': legacyProfile});
-    assert.deepEqual(parseArchive(text).profiles['0:DP-1:2'], legacyProfile);
-    assert.equal(parseArchive(text).layouts[0].apps, undefined);
+test('archives from earlier releases import their layouts whatever their profiles hold', () => {
+    for (const profiles of [{'0:DP-3:0': {preset: 'auto', apps: [], slotCount: 20}}, {'0:DP-3:0': {preset: 'bogus'}}, 'x', null, undefined])
+        assert.deepEqual(replaceArchive(legacy([layout], profiles), [], unused).layouts, [layout]);
+    const withoutOptional = {...layout};
+    delete withoutOptional.apps;
+    assert.deepEqual(parseArchive(legacy([withoutOptional])).layouts, [withoutOptional]);
 });
 
-test('import merges without replacing existing layouts or profiles', () => {
-    const text = makeArchive([layout], {'0:HDMI-A-1:0': profile, '0:DP-1:1': profile});
-    const existing = {...layout, apps: ['other.desktop', null]};
-    const existingProfile = {preset: 'full', apps: ['other.desktop'], pinned: []};
-    const merged = mergeArchive(text, [existing], {'0:HDMI-A-1:0': existingProfile}, () => 'new-id');
-    assert.equal(merged.addedLayouts, 1);
-    assert.equal(merged.layouts[0], existing);
-    assert.deepEqual(merged.layouts[1], {...layout, id: 'new-id', name: 'Pair (imported)'});
-    assert.equal(merged.addedProfiles, 1);
-    assert.equal(merged.profiles['0:HDMI-A-1:0'], existingProfile);
-    assert.deepEqual(merged.profiles['0:DP-1:1'], profile);
-});
-
-test('identical layouts are not imported twice', () => {
-    const merged = mergeArchive(makeArchive([layout], {}), [layout], {}, () => 'unused');
-    assert.equal(merged.addedLayouts, 0);
-});
-
-test('reimporting a backup skips the layouts an earlier import renamed', () => {
-    let count = 0;
-    const newId = () => `new-${++count}`;
+test('import replaces the whole list with the file, ids and order included', () => {
     const work = {...layout, id: 'work', name: 'Work'};
-    const home = {...layout, id: 'home', name: 'Home'};
-    const backup = makeArchive([work, home, layout], {});
-    let layouts = [{...work, id: 'mine', apps: [null, null]}, {...layout, apps: ['other.desktop', null]}];
-    const first = mergeArchive(backup, layouts, {}, newId);
-    assert.equal(first.addedLayouts, 3);
-    layouts = first.layouts;
-    for (const time of [2, 3]) {
-        const again = mergeArchive(backup, layouts, {}, newId);
-        assert.equal(again.addedLayouts, 0, `import ${time} adds nothing`);
-        assert.deepEqual(again.layouts, layouts);
+    const result = replaceArchive(makeArchive([work, layout]), [layout, custom], unused);
+    assert.deepEqual(result.layouts, [work, layout]);
+    assert.deepEqual(result.deleted, ['Joplin']);
+    assert.deepEqual(result.changed, []);
+    assert.equal(result.identical, false);
+});
+
+test('the hermes case names the deleted and the changed layouts', () => {
+    const cosmo20 = {id: 'cosmo20', name: 'All20', preset: 'auto', slotCount: 20, pinned: []};
+    const hermes20 = {id: 'hermes20', name: 'All20', preset: 'auto', slotCount: 18, pinned: []};
+    const three = {...custom, id: 'three', name: '3', slotCount: 2};
+    const result = replaceArchive(makeArchive([layout, cosmo20]), [layout, custom, three, hermes20], unused);
+    assert.deepEqual(result.deleted, ['Joplin', '3']);
+    assert.deepEqual(result.changed, ['All20']);
+    assert.deepEqual(result.layouts, [layout, cosmo20]);
+});
+
+test('an identical list needs no write; a superset needs no confirmation', () => {
+    const text = makeArchive([layout, custom]);
+    assert.equal(replaceArchive(text, [layout, custom], unused).identical, true);
+    const superset = replaceArchive(text, [custom], unused);
+    assert.deepEqual([superset.deleted, superset.changed, superset.identical], [[], [], false]);
+    const reordered = replaceArchive(text, [custom, layout], unused);
+    assert.deepEqual([reordered.deleted, reordered.changed, reordered.identical], [[], [], false]);
+    const empty = replaceArchive(text, [], unused);
+    assert.deepEqual([empty.deleted, empty.changed], [[], []]);
+});
+
+test('a name differing only by case is a change, not a deletion', () => {
+    const result = replaceArchive(makeArchive([{...layout, name: 'PAIR', apps: [null, null]}]), [layout], unused);
+    assert.deepEqual([result.deleted, result.changed], [[], ['Pair']]);
+    const renamedOnly = replaceArchive(makeArchive([{...layout, name: 'PAIR'}]), [layout], unused);
+    assert.deepEqual([renamedOnly.deleted, renamedOnly.changed, renamedOnly.identical], [[], [], false]);
+});
+
+test('files without layouts, with duplicate names, too many or invalid layouts are refused', () => {
+    const cases = [
+        [legacy([], {'0:DP-3:0': {preset: 'auto', apps: []}}), 'The file contains no layout.'],
+        [makeArchive([layout, {...layout, id: 'other', name: 'pair'}]), 'The file contains two layouts named “pair”.'],
+        [legacy(Array.from({length: 501}, (_, i) => ({...layout, id: `l${i}`, name: `L${i}`}))), 'The file contains more than 500 layouts.'],
+        [legacy([{...layout, slotCount: 3}]), 'The file contains an invalid layout.'],
+        ['{', 'The file is not valid JSON.'],
+        ['{}', 'This is not a SnapTess layouts file.'],
+        [JSON.stringify({format: 'snaptess-layouts', version: 2, layouts: [layout]}), 'This is not a SnapTess layouts file.'],
+        [' '.repeat(1024 * 1024 + 1), 'The file is too large (maximum 1 MB).'],
+    ];
+    for (const [text, message] of cases)
+        assert.throws(() => replaceArchive(text, [layout], unused), {message});
+});
+
+test('a duplicate id in the file gets a new one', () => {
+    const result = replaceArchive(legacy([layout, {...layout, name: 'Other'}]), [], () => 'fresh');
+    assert.deepEqual(result.layouts.map(item => item.id), ['pair', 'fresh']);
+    assert.ok(result.layouts.every(validSavedLayout));
+});
+
+test('unreadable or invalid local layouts neither throw nor count as losses', () => {
+    const text = makeArchive([layout]);
+    for (const current of [null, 'broken', {}, [null, {name: 'Broken'}, {...layout, id: 'x', name: 'Bad', slotCount: 3}]]) {
+        const result = replaceArchive(text, current, unused);
+        assert.deepEqual([result.deleted, result.changed, result.layouts], [[], [], [layout]]);
     }
-    assert.deepEqual(layouts.map(item => item.name), ['Work', 'Pair', 'Work (imported)', 'Home', 'Pair (imported)']);
-    const changed = makeArchive([{...work, apps: ['changed.desktop', null]}], {});
-    assert.deepEqual(mergeArchive(changed, layouts, {}, newId).layouts.at(-1).name, 'Work (imported 2)',
-        'a changed layout under a taken name is still imported');
-    assert.equal(mergeArchive(makeArchive([{...work, id: 'other', name: 'Office'}], {}), layouts, {}, newId).addedLayouts, 1,
-        'the same content under another name is still imported');
 });
 
-test('conflicting imported names stay unique, valid and exportable', () => {
-    let count = 0;
-    const newId = () => `new-${++count}`;
-    const long = {...layout, id: 'long', name: 'Development workspace with browser editor and terminal'};
-    const merged = mergeArchive(makeArchive([long], {}), [{...long, id: 'mine', apps: [null, null]}], {}, newId);
-    const imported = merged.layouts.at(-1);
-    assert.equal(imported.name, `${long.name.slice(0, 45)} (imported)`);
-    assert.ok(imported.name.length <= 60);
-    assert.ok(validSavedLayout(imported));
-    assert.doesNotThrow(() => makeArchive(merged.layouts, {}));
-    const second = mergeArchive(makeArchive([{...long, apps: ['changed.desktop', null]}], {}), merged.layouts, {}, newId);
-    assert.equal(second.layouts.at(-1).name, `${long.name.slice(0, 45)} (imported 2)`);
-    assert.doesNotThrow(() => makeArchive(second.layouts, {}));
-    const pairs = [{...layout, apps: [null, null]}];
-    for (const apps of [['one.desktop', null], ['two.desktop', null]])
-        pairs.push(mergeArchive(makeArchive([{...layout, id: 'x', name: 'pair', apps}], {}), pairs, {}, newId).layouts.at(-1));
-    assert.deepEqual(pairs.map(item => item.name), ['Pair', 'pair (imported)', 'pair (imported 2)'],
-        'a name differing only by case is renamed too');
-});
-
-test('invalid or oversized files leave import state untouched', () => {
-    for (const text of ['{', '{}', ' '.repeat(1024 * 1024 + 1),
-        JSON.stringify({format: 'snaptess-layouts', version: 1, layouts: [{...layout, slotCount: 3}], profiles: {}}),
-        JSON.stringify({format: 'snaptess-layouts', version: 1, layouts: [], profiles: {'0:HDMI-A-1:0': {preset: 'bogus'}}})])
-        assert.throws(() => mergeArchive(text, [layout], {}, () => 'new-id'));
-});
-
-test('custom geometry round trips in templates and profiles while legacy archives remain valid', () => {
-    const tiles = [{x: 0, y: 0, width: .6, height: 1}, {x: .6, y: 0, width: .4, height: 1}];
-    const custom = {...layout, preset: 'custom', tiles};
-    const customProfile = {...profile, preset: 'custom', tiles};
-    const parsed = parseArchive(makeArchive([layout, custom], {'0:DP-1:0': customProfile}));
-    assert.deepEqual(parsed.layouts[1].tiles, tiles);
-    assert.deepEqual(parsed.profiles['0:DP-1:0'].tiles, tiles);
-    assert.throws(() => makeArchive([{...custom, tiles: [{...tiles[0], width: .5}, tiles[1]]}], {}));
-    assert.throws(() => makeArchive([{...custom, slotCount: 1}], {}));
-    assert.throws(() => makeArchive([], {'0:DP-1:0': {...customProfile, tiles: []}}));
-});
-
-test('archives omit live window identities while preserving portable profile settings', () => {
-    const shared = {...profile, sharedWindows: [{sequence: 42, pid: 1234, appId: 'editor.desktop'}]};
-    const text = makeArchive([], {'0:DP-1:0': shared});
-    assert.deepEqual(parseArchive(text).profiles['0:DP-1:0'], profile);
-    assert.equal(shared.sharedWindows.length, 1, 'export leaves live memberships intact');
-    const legacyText = JSON.stringify({format: 'snaptess-layouts', version: 1, layouts: [],
-        profiles: {'0:DP-1:0': shared}});
-    assert.deepEqual(mergeArchive(legacyText, [], {}, () => 'id').profiles['0:DP-1:0'], profile);
-});
-
-test('profiles with deliberately empty tiles round-trip without pending launch metadata', () => {
-    const profiles = {'0:DP-1:0': {preset: 'split', apps: [null, 'app.desktop'], pinned: [],
-        slotCount: 2, preserveSlots: true, pendingApps: ['app.desktop']}};
-    const archive = parseArchive(makeArchive([], profiles));
-    assert.deepEqual(archive.profiles['0:DP-1:0'].apps, [null, 'app.desktop']);
-    assert.equal(archive.profiles['0:DP-1:0'].preserveSlots, true);
-    assert.equal(archive.profiles['0:DP-1:0'].pendingApps, undefined);
-});
-
-test('a layout holding and pinning the same app on several tiles survives export then import', () => {
+test('export then import on the same computer changes nothing', () => {
     const repeated = {id: 'orca', name: 'Orca', preset: 'split', slotCount: 2,
         apps: ['orca.desktop', 'orca.desktop'], pinned: ['orca.desktop', 'orca.desktop']};
-    const text = makeArchive([repeated], {});
-    assert.deepEqual(parseArchive(text).layouts, [repeated]);
-    const merged = mergeArchive(text, [], {}, () => 'unused');
-    assert.equal(merged.addedLayouts, 1);
-    assert.deepEqual(merged.layouts, [repeated]);
-});
-
-test('profiles the runtime writes for many or unidentified windows stay exportable', () => {
-    const apps = Array.from({length: 31}, (_, i) => `app${i}.desktop`);
-    const many = {preset: 'auto', apps, pinned: Array(31).fill(null), slotCount: 31, preserveSlots: true};
-    // Releases before this fix saved an empty ID for a window without an app.
-    const legacy = {preset: 'split', apps: ['', 'editor.desktop'], pinned: ['', null]};
-    const text = makeArchive([], {'0:DP-1:0': many, '0:DP-1:1': legacy});
-    assert.deepEqual(parseArchive(text).profiles['0:DP-1:0'], many);
-    assert.deepEqual(parseArchive(text).profiles['0:DP-1:1'], {preset: 'split', apps: [null, 'editor.desktop'], pinned: [null, null]});
-    assert.equal(mergeArchive(text, [], {}, () => 'id').addedProfiles, 2, 'the same version imports its own export');
-    assert.deepEqual(legacy.apps, ['', 'editor.desktop'], 'export leaves the stored profile intact');
-    const tiles = Array.from({length: 31}, (_, i) => ({x: i / 31, y: 0, width: 1 / 31, height: 1}));
-    assert.throws(() => makeArchive([], {'0:DP-1:2': {preset: 'custom', tiles, slotCount: 31, apps: []}}));
-});
-
-test('a custom profile whose space holds more windows than tiles stays exportable', () => {
-    const tiles = [{x: 0, y: 0, width: .5, height: 1}, {x: .5, y: 0, width: .5, height: 1}];
-    const apps = Array.from({length: 31}, (_, i) => `app${i}.desktop`);
-    const profile = {preset: 'custom', tiles, slotCount: 2, apps, pinned: Array(31).fill(null)};
-    assert.deepEqual(parseArchive(makeArchive([], {'0:DP-1:0': profile})).profiles['0:DP-1:0'], profile);
-});
-
-test('an export refused for one entry names that layout or space', () => {
-    assert.throws(() => makeArchive([], {'1:HDMI-A-1:2': {preset: 'bogus', apps: []}}),
-        {message: 'The profile of HDMI-A-1, workspace 2, Space 3 cannot be exported. Use Reset Space in Layout Studio and try again.'});
-    assert.throws(() => makeArchive([{...layout, slotCount: 3}], {}),
-        {message: 'The layout "Pair" cannot be exported. Delete it in Layout Studio and try again.'});
+    const list = [layout, custom, repeated];
+    assert.equal(replaceArchive(makeArchive(list), list, unused).identical, true);
 });

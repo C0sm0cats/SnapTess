@@ -324,10 +324,10 @@ export default class SnapTess extends Extension {
         if (key === 'animations' || key.startsWith('animation-')) return;
         if (key === 'profiles') {
             const value = this.settings.get_string('profiles');
-            // Preferences (Import…) writes this key from its own process. Undo and Redo
-            // would write back the profiles of their checkpoints and erase the imported
+            // dconf or a settings reset can write this key from outside. Undo and Redo
+            // would write back the profiles of their checkpoints and erase the outside
             // ones, so an outside write clears both histories, as stopping tiling does.
-            // Import never rearranges the desktop: its profiles apply at the next arrangement.
+            // An outside write never rearranges the desktop: it applies at the next arrangement.
             const external = value !== this.profilesWrite && value !== JSON.stringify(this.profiles);
             this.loadProfiles();
             const linkedResizeWrite = value === this.linkedResizeProfileWrite;

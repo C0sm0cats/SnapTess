@@ -6,7 +6,7 @@ import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {layout, autoLayout, capacity, PRESETS} from './lib/layout.js';
-import {makeArchive, mergeArchive} from './lib/archive.js';
+import {makeArchive, replaceArchive, validSavedLayout} from './lib/archive.js';
 import {appRuleValue, normalizeAppId, validColor, REMOTE_HANDLE_COLOR} from './lib/window-actions.js';
 import {versionNotice, loaderVersionFromSource} from './lib/version-notice.js';
 
@@ -264,7 +264,7 @@ export default class SnapTessPreferences extends ExtensionPreferences {
             [['ease-out', 'Ease out'], ['linear', 'Linear'], ['ease-in-out', 'Ease in and out'], ['spring', 'Spring']]);
         watch('animations', () => { animationGroup.sensitive = settings.get_boolean('animations'); });
         const archiveGroup = new Adw.PreferencesGroup({title: 'Back up and share',
-            description: 'Export named layouts and per-space profiles to a JSON file. Import adds new items without replacing your existing ones.'});
+            description: 'Export your named layouts to a JSON file. Importing a file replaces all your named layouts with the ones it contains.'});
         page.add(archiveGroup);
         const archiveAction = (title, subtitle, buttonLabel, callback) => {
             const row = new Adw.ActionRow({title, subtitle});
@@ -274,46 +274,88 @@ export default class SnapTessPreferences extends ExtensionPreferences {
             row.activatable_widget = action;
             archiveGroup.add(row);
         };
-        const fileError = error => {
-            if (!error.matches?.(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED) &&
-                !error.matches?.(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED))
-                window.add_toast(new Adw.Toast({title: error.message || String(error)}));
+        const cancelled = error => error.matches?.(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED) ||
+            error.matches?.(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED);
+        const toast = title => window.add_toast(new Adw.Toast({title}));
+        const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+        const readLayouts = () => {
+            try {
+                const layouts = JSON.parse(settings.get_string('saved-layouts'));
+                return Array.isArray(layouts) ? layouts : [];
+            } catch { return []; }
         };
-        archiveAction('Export layouts and profiles', 'Save a portable SnapTess JSON file', 'Export…', () => {
+        const nameList = names => {
+            const quoted = names.slice(0, 10).map(name => `“${name}”`);
+            if (names.length > 10) return `${quoted.join(', ')} and ${names.length - 10} more`;
+            return quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}` : quoted[0];
+        };
+        archiveAction('Export layouts', 'Save every named layout to a JSON file', 'Export…', () => {
+            let text, count;
+            try {
+                const layouts = readLayouts();
+                text = makeArchive(layouts);
+                count = JSON.parse(text).layouts.length;
+            } catch (error) { toast(`Export failed. ${error.message || error}`); return; }
+            if (!count) { toast('There is no named layout to export. Save one in Layout Studio first.'); return; }
             const chooser = new Gtk.FileDialog({title: 'Export SnapTess layouts',
                 initial_name: 'snaptess-layouts.json'});
             chooser.save(window, null, (_chooser, result) => {
                 try {
                     const file = chooser.save_finish(result);
-                    const layouts = JSON.parse(settings.get_string('saved-layouts'));
-                    const profiles = JSON.parse(settings.get_string('profiles'));
-                    const bytes = new TextEncoder().encode(makeArchive(layouts, profiles));
-                    file.replace_contents(bytes, null, false, Gio.FileCreateFlags.NONE, null);
-                    window.add_toast(new Adw.Toast({title: `Exported ${layouts.length} layouts and ${Object.keys(profiles).length} profiles` }));
-                } catch (error) { fileError(error); }
+                    file.replace_contents(new TextEncoder().encode(text), null, false, Gio.FileCreateFlags.NONE, null);
+                    toast(`Exported ${plural(count, 'layout')}`);
+                } catch (error) {
+                    if (!cancelled(error)) toast(`Export failed. ${error.message || error}`);
+                }
             });
         });
-        archiveAction('Import layouts and profiles', 'Add layouts; keep existing profiles when their space already exists', 'Import…', () => {
+        archiveAction('Import layouts', 'Replace all your named layouts with those of a file', 'Import…', () => {
             const chooser = new Gtk.FileDialog({title: 'Import SnapTess layouts'});
             const filter = new Gtk.FileFilter();
             filter.set_name('JSON files'); filter.add_pattern('*.json');
             const filters = new Gio.ListStore({item_type: Gtk.FileFilter});
             filters.append(filter); chooser.set_filters(filters);
             chooser.open(window, null, (_chooser, result) => {
+                let replaced, before;
                 try {
                     const file = chooser.open_finish(result);
                     const size = file.query_info('standard::size', Gio.FileQueryInfoFlags.NONE, null).get_size();
                     if (size > 1024 * 1024) throw new Error('The file is too large (maximum 1 MB).');
                     const [, bytes] = file.load_contents(null);
-                    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
-                    const currentLayouts = JSON.parse(settings.get_string('saved-layouts'));
-                    const currentProfiles = JSON.parse(settings.get_string('profiles'));
-                    const merged = mergeArchive(text, currentLayouts, currentProfiles, () => GLib.uuid_string_random());
-                    if (merged.addedLayouts) settings.set_string('saved-layouts', JSON.stringify(merged.layouts));
-                    if (merged.addedProfiles) settings.set_string('profiles', JSON.stringify(merged.profiles));
-                    window.add_toast(new Adw.Toast({title:
-                        `Imported ${merged.addedLayouts} layouts and ${merged.addedProfiles} profiles`}));
-                } catch (error) { fileError(error); }
+                    let text;
+                    try { text = new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch { throw new Error('The file is not valid JSON.'); }
+                    before = settings.get_string('saved-layouts');
+                    replaced = replaceArchive(text, readLayouts(), () => GLib.uuid_string_random());
+                } catch (error) {
+                    if (!cancelled(error)) toast(`Import failed, nothing was changed. ${error.message || error}`);
+                    return;
+                }
+                if (replaced.identical) { toast('Nothing to import: your layouts already match this file'); return; }
+                const apply = () => {
+                    // Layout Studio can save while the confirmation is open.
+                    if (settings.get_string('saved-layouts') !== before) {
+                        toast('Your layouts changed while the confirmation was open. Nothing was imported.');
+                        return;
+                    }
+                    settings.set_string('saved-layouts', JSON.stringify(replaced.layouts));
+                    toast(`Imported ${plural(replaced.layouts.length, 'layout')}`);
+                };
+                if (!replaced.deleted.length && !replaced.changed.length) { apply(); return; }
+                const current = readLayouts().filter(item => validSavedLayout(item)).length;
+                const incoming = replaced.layouts.length;
+                const lines = [`${current === 1 ? 'Your layout' : `Your ${current} layouts`} will be replaced with ` +
+                    `${incoming === 1 ? 'the layout' : `the ${incoming}`} from this file.`];
+                if (replaced.deleted.length) lines.push(`Deleted: ${nameList(replaced.deleted)}`);
+                if (replaced.changed.length) lines.push(`Changed: ${nameList(replaced.changed)}`);
+                lines.push('This cannot be undone. Export your layouts first if you want to keep them.');
+                const confirm = new Adw.AlertDialog({heading: 'Replace your layouts?', body: lines.join('\n\n')});
+                confirm.add_response('cancel', 'Cancel');
+                confirm.add_response('replace', 'Replace');
+                confirm.set_response_appearance('replace', Adw.ResponseAppearance.DESTRUCTIVE);
+                confirm.default_response = 'cancel';
+                confirm.close_response = 'cancel';
+                confirm.connect('response', (_dialog, response) => { if (response === 'replace') apply(); });
+                confirm.present(window);
             });
         });
         const applications = new Adw.PreferencesPage({title: 'Applications', icon_name: 'application-x-executable-symbolic'});
