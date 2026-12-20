@@ -219,6 +219,30 @@ if (!rows.some(row => row.title === 'Export layouts') ||
             throw new Error('Replace did not store the file layouts');
         expectToasts(['Imported 1 layout']);
         if (settings.get_string('profiles') !== profiles) throw new Error('Import changed the profiles');
+        // Layout Studio saves while the confirmation is open: nothing is imported.
+        const saved = JSON.stringify([other]);
+        settings.set_string('saved-layouts', JSON.stringify([{...layout, apps: [null, null]}]));
+        const present = alert.present;
+        alert.present = function () {
+            settings.set_string('saved-layouts', saved);
+            this.emit('response', 'replace');
+        };
+        try { archiveButton('Import…').emit('clicked'); } finally { alert.present = present; }
+        if (settings.get_string('saved-layouts') !== saved) throw new Error('Import overwrote layouts saved during the confirmation');
+        expectToasts(['Your layouts changed while the confirmation was open. Nothing was imported.']);
+        // A layout saved while the file chooser is open is exported too.
+        settings.set_string('saved-layouts', JSON.stringify([layout]));
+        const save = dialog.save;
+        dialog.save = function (parent, cancellable, callback) {
+            settings.set_string('saved-layouts', JSON.stringify([layout, other]));
+            save.call(this, parent, cancellable, callback);
+        };
+        try { archiveButton('Export…').emit('clicked'); } finally { dialog.save = save; }
+        const [, reexported] = archiveFile.load_contents(null);
+        if (JSON.stringify(JSON.parse(new TextDecoder().decode(reexported)).layouts) !== JSON.stringify([layout, other]))
+            throw new Error('Export missed a layout saved while the file chooser was open');
+        expectToasts(['Exported 2 layouts']);
+        settings.set_string('saved-layouts', JSON.stringify([layout]));
         archiveFile.replace_contents(new TextEncoder().encode('{'), null, false, Gio.FileCreateFlags.NONE, null);
         archiveButton('Import…').emit('clicked');
         expectToasts(['Import failed, nothing was changed. The file is not valid JSON.']);

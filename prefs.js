@@ -290,18 +290,22 @@ export default class SnapTessPreferences extends ExtensionPreferences {
             return quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}` : quoted[0];
         };
         archiveAction('Export layouts', 'Save every named layout to a JSON file', 'Export…', () => {
-            let text, count;
+            // The list is read again once the file is chosen: Layout Studio can
+            // save while the file chooser is open.
+            const archive = () => {
+                const text = makeArchive(readLayouts());
+                return {text, count: JSON.parse(text).layouts.length};
+            };
             try {
-                const layouts = readLayouts();
-                text = makeArchive(layouts);
-                count = JSON.parse(text).layouts.length;
+                if (!archive().count) { toast('There is no named layout to export. Save one in Layout Studio first.'); return; }
             } catch (error) { toast(`Export failed. ${error.message || error}`); return; }
-            if (!count) { toast('There is no named layout to export. Save one in Layout Studio first.'); return; }
             const chooser = new Gtk.FileDialog({title: 'Export SnapTess layouts',
                 initial_name: 'snaptess-layouts.json'});
             chooser.save(window, null, (_chooser, result) => {
                 try {
                     const file = chooser.save_finish(result);
+                    const {text, count} = archive();
+                    if (!count) { toast('There is no named layout to export. Save one in Layout Studio first.'); return; }
                     file.replace_contents(new TextEncoder().encode(text), null, false, Gio.FileCreateFlags.NONE, null);
                     toast(`Exported ${plural(count, 'layout')}`);
                 } catch (error) {
