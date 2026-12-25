@@ -51,6 +51,35 @@ export async function run() {
     studio.savedSearch.set_text('missing-name');
     assert(namedRows().length === 0 && studio.savedChooserList.get_first_child().text === 'No matching layouts.', 'Studio explains an empty search');
     studio.savedSearch.set_text(''); assert(namedRows().length === 2, 'clearing search restores every saved layout');
+    // A 5 × 5 grid has tiles too short for the PINNED badge: nothing may leave
+    // its tile, and a pin mark stands for the badge.
+    const ids = Array.from({length: 25}, (_, i) => `snaptess-dense-${i}.desktop`);
+    const dense = app.saveNewLayout('Dense desk', '5x5', ids, [...ids]);
+    assert(dense, 'a fully pinned 5 × 5 layout is saved');
+    const descendants = actor => actor.get_children().flatMap(child => [child, ...descendants(child)]);
+    const checkDense = view => {
+        const cards = studio.canvas.get_children().filter(actor => actor.has_style_class_name('snaptess-slot'));
+        assert(cards.length === 25, `${view} shows the 25 tiles`);
+        for (const card of cards) {
+            const [cx, cy] = card.get_transformed_position(), [cw, ch] = card.get_transformed_size();
+            const inside = descendants(card);
+            assert(ch < 100, `${view} tiles are short enough to need the dense row (${ch})`);
+            assert(inside.some(actor => actor.has_style_class_name?.('snaptess-pin-mark')) &&
+                !inside.some(actor => actor.has_style_class_name?.('snaptess-pinned-badge')),
+                `${view} marks a pinned dense tile with the pin mark`);
+            for (const actor of inside) {
+                const [x, y] = actor.get_transformed_position(), [width, height] = actor.get_transformed_size();
+                assert(x >= cx - 0.5 && y >= cy - 0.5 && x + width <= cx + cw + 0.5 && y + height <= cy + ch + 0.5,
+                    `${view} keeps tile content inside its tile`);
+            }
+        }
+    };
+    studio.showSavedChooser = false; studio.previewSavedId = dense; studio.render(); await pause();
+    checkDense('the saved preview');
+    studio.editSavedLayout(); await pause();
+    checkDense('the saved layout editor');
+    studio.creatingNew = false; studio.editingSavedId = null; studio.previewSavedId = null;
+    app.deleteSavedLayout(dense); studio.render();
     studio.dialog.close(); await pause();
     app.openLayoutSwitcher(); await pause();
     const quick = app.layoutSwitcher;

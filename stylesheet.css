@@ -197,6 +197,7 @@
 .snaptess-custom-values { spacing: 14px; }
 .snaptess-custom-value { spacing: 5px; }
 .snaptess-custom-title { color: #b5c9c8; font-size: 8.25pt; padding-top: 8px; }
+.snaptess-pin-mark { color: #57e389; }
 .snaptess-custom-entry { width: 62px; padding: 5px 7px; font-size: 8.25pt; border-radius: 7px; }
 .snaptess-custom-divider { background-color: #73cfa8; border-radius: 3px; }
 .snaptess-custom-divider:hover { background-color: #b5f7db; }
