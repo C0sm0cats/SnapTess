@@ -964,11 +964,16 @@ export default class SnapTess extends Extension {
         name = name.trim().slice(0, 60);
         const existing = this.savedLayouts.find(layout => layout.name.toLowerCase() === name.toLowerCase());
         if (!name || (replaceId ? existing?.id !== replaceId : Boolean(existing))) return false;
-        // A fixed or custom layout keeps its own tiles; the windows beyond them
-        // are those of its Auto fallback and are not part of the layout.
+        // A space that holds more windows than its fixed or custom tiles shows
+        // the Auto grid: save that grid with every window, not tiles the
+        // space no longer shows.
         if (preset !== 'auto') {
-            windows = windows.slice(0, capacity(preset, tiles));
-            pins = pins.slice(0, capacity(preset, tiles));
+            const tileCount = capacity(preset, tiles);
+            const used = Math.max(windows.findLastIndex(Boolean), pins.findLastIndex(Boolean)) + 1;
+            if (!tileCount) return false;
+            if (used > tileCount) { preset = 'auto'; tiles = undefined; }
+            windows = windows.slice(0, Math.max(used, tileCount));
+            pins = pins.slice(0, Math.max(used, tileCount));
         }
         const slotCount = Math.max(windows.length, pins.length, capacity(preset, tiles), 1);
         if (slotCount > 30 || (preset !== 'auto' && slotCount > capacity(preset, tiles))) return false;

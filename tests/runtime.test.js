@@ -992,13 +992,28 @@ test('a custom space with more windows than tiles can be applied and saved', () 
     assert.equal(app.applyProfiles([{monitor: 0, space: 0, preset: 'custom', windows: order,
         pinned: [], tiles: [{x: 0, y: 0, width: .5, height: 1}]}]), false, 'invalid tiles are still refused');
 
-    const id = app.saveLayout('Quad work', 'custom', order, [null, null, null, null, null], null, quad);
+    // The space shows the Auto grid of its five windows: that is what is saved.
+    const id = app.saveLayout('Quad work', 'custom', order, [null, 'app0.desktop', null, null, 'app4.desktop'], null, quad);
     assert.equal(id, 'saved-layout-id');
-    assert.deepEqual(Array.from(app.savedLayouts[0].apps), ['app1.desktop', 'app0.desktop', 'app2.desktop', 'app3.desktop']);
-    assert.equal(app.savedLayouts[0].slotCount, 4);
+    assert.deepEqual(Array.from(app.savedLayouts[0].apps),
+        ['app1.desktop', 'app0.desktop', 'app2.desktop', 'app3.desktop', 'app4.desktop']);
+    assert.deepEqual(Array.from(app.savedLayouts[0].pinned), [null, 'app0.desktop', null, null, 'app4.desktop']);
+    assert.equal(app.savedLayouts[0].preset, 'auto');
+    assert.equal(app.savedLayouts[0].slotCount, 5);
+    assert.equal(app.savedLayouts[0].tiles, undefined);
     assert.ok(validSavedLayout(app.savedLayouts[0]));
-    assert.equal(app.saveLayout('Grid', '2x2', order, []), 'saved-layout-id', 'a fixed preset keeps its own tiles too');
-    assert.equal(app.savedLayouts[1].slotCount, 4);
+    assert.equal(app.saveLayout('Grid', '2x2', order, []), 'saved-layout-id', 'a fixed preset saves the shown grid too');
+    assert.equal(app.savedLayouts[1].preset, 'auto');
+    assert.equal(app.savedLayouts[1].slotCount, 5);
+    // Empty tiles past the last window are not windows beyond the tiles.
+    assert.equal(app.saveLayout('Quad fits', 'custom', [...order.slice(0, 3), null, null, null], [], null, quad), 'saved-layout-id');
+    assert.equal(app.savedLayouts[2].preset, 'custom');
+    assert.equal(app.savedLayouts[2].slotCount, 4);
+    assert.equal(app.savedLayouts[2].tiles.length, 4);
+    assert.equal(app.saveLayout('No tiles', 'custom', order, [], null, [{x: 0, y: 0, width: .5, height: 1}]), false,
+        'invalid tiles are not saved as Auto');
+    const crowd = Array.from({length: 31}, (_, i) => make(`crowd${i}.desktop`));
+    assert.equal(app.saveLayout('Crowd', 'custom', crowd, [], null, quad), false, 'the shown grid holds at most 30 windows too');
     const many = Array.from({length: 31}, (_, i) => make(`many${i}.desktop`));
     assert.equal(app.saveLayout('Everything', 'auto', many, []), false, 'Auto still holds at most 30 windows');
 });

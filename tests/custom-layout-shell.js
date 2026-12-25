@@ -313,8 +313,8 @@ export async function run() {
     savingStudio.nameRow.show(); savingStudio.nameEntry.set_text('Halves with fallback');
     savingStudio.saveNamedLayout(); await pause();
     const halvesSaved = app.savedLayouts.find(item => item.name === 'Halves with fallback');
-    assert(halvesSaved?.slotCount === 2 && halvesSaved.apps.length === 2,
-        'Studio saves a custom layout with fallback windows as its own tiles');
+    assert(halvesSaved?.preset === 'auto' && halvesSaved.slotCount === 3 && halvesSaved.apps.every(Boolean) &&
+        !halvesSaved.tiles, 'Studio saves a custom space with fallback windows as the grid it shows');
     savingStudio.choosePreset('auto');
     savingStudio.drafts.set(savingStudio.contextKey(), Array(31).fill(null));
     savingStudio.nameRow.show(); savingStudio.nameEntry.set_text('Too many windows');
